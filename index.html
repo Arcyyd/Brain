@@ -1,0 +1,1656 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Brain — Roue vocale</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: une appli iOS finie, calme et précise — en hologramme
+   IDEA: un cadran que l'on regarde à travers des lentilles colorées (Agenda, Cycle, Rituels, Atelier)
+   PICTURE: la scène Babylon plein écran, poussière de lumière, anneau lumineux, verre irisé en profondeur
+   COLOUR and TYPE: une nuit par lentille, un accent par lentille qui teinte l'irisation ; SF Pro / Inter
+   LAYOUT: barre de lentilles en haut, roue au centre, pilule ou fiche du jour en bas, « aujourd'hui » et + en bas */
+:root{color-scheme:dark;--ink:#fff;--dim:rgba(255,255,255,.7);--acc:#64d2ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0b1020;color:var(--ink);overflow:hidden;transition:background-color .7s}
+body{font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+/* La 3D apparaît en fondu une fois la première image dessinée (pas d'apparition brutale) */
+#scene{position:fixed;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity 1s ease}
+body.pret #scene{opacity:1}
+#load{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);font-size:13px;color:var(--dim)}
+
+/* Verre : en WebGL le shader dessine la lentille, l'élément reste transparent */
+.glass{position:relative;text-shadow:0 1px 3px rgba(0,0,0,.45)}
+.no-gl .glass{background:rgba(255,255,255,.16);backdrop-filter:blur(16px) saturate(1.7);-webkit-backdrop-filter:blur(16px) saturate(1.7);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 24px rgba(0,0,0,.25)}
+
+/* En-tête : ligne 1 (année ou mois), ligne 2 (lentilles), ligne 3 (réglages de la lentille) */
+.hdr{position:fixed;top:0;left:0;right:0;z-index:6;max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px 0;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.hdr>*{pointer-events:auto}
+.l1{display:flex;align-items:center;gap:6px;min-height:44px}
+.l1 h1,.l1 h2{flex:1;margin:0;font-weight:800;letter-spacing:-.02em;line-height:1.05;text-shadow:0 2px 14px rgba(0,0,0,.4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.l1 h1{font-size:34px}
+.l1 h2{font-size:26px}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:22px;font-weight:600;flex:none}
+.ib:active{transform:scale(.92)}
+.vue{height:40px;padding:0 14px;border-radius:20px;font-weight:700;font-size:14px;flex:none}
+.back{height:40px;padding:0 14px 0 10px;border-radius:20px;font-weight:600;display:flex;align-items:center;gap:4px;flex:none}
+
+/* Barre de lentilles : un segment de verre qui glisse comme un prisme */
+.lnav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));height:44px;padding:4px;border-radius:22px}
+.lnav button{position:relative;z-index:1;font-size:14px;font-weight:700;color:var(--dim);border-radius:18px;transition:color .3s}
+.lnav button[aria-selected=true]{color:#fff}
+.lthumb{position:absolute;top:4px;left:4px;bottom:4px;width:calc((100% - 8px)/4);border-radius:18px;transition:transform .55s cubic-bezier(.3,1.25,.45,1)}
+.lthumb::after{content:"";position:absolute;inset:auto 22% 3px;height:3px;border-radius:2px;background:var(--acc);box-shadow:0 0 8px var(--acc);transition:background .5s}
+.l3{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;min-height:40px;padding:4px 8px;border-radius:20px;font-size:13px;font-weight:600}
+.l3 input[type=date]{height:32px;border:0;border-radius:16px;padding:0 10px;background:rgba(255,255,255,.12);color:var(--ink);font-size:16px;font-family:inherit;color-scheme:dark}
+.l3 .mini{width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.12);font-size:18px}
+.l3 .av{position:static;margin:0}
+.chips{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.chips span{font-size:13px;font-weight:600;padding:6px 10px;border-radius:14px;background:rgba(0,0,0,.25);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Zone de geste : capte la rotation du doigt sur tout l'écran */
+.stage{position:fixed;inset:0;z-index:3;touch-action:none;cursor:grab;outline:none}
+.stage:active{cursor:grabbing}
+
+/* La roue (positions calculées en JS). Le calque entier est décalé par la parallaxe (couche « devant ») */
+.wheel{position:fixed;inset:0;z-index:2;pointer-events:none;will-change:transform}
+.mark{position:absolute;left:0;top:0;width:0;height:0;margin-left:-7px;border:7px solid transparent;border-top:9px solid var(--acc);filter:drop-shadow(0 0 6px var(--acc))}
+.m{position:absolute;left:0;top:0;border-radius:50%;display:grid;place-items:center;align-content:center;font-weight:800;letter-spacing:.02em;font-size:14px;will-change:transform;line-height:1.05;transition:box-shadow .5s}
+.j{font-size:13px}
+.m.we{color:color-mix(in srgb,var(--acc) 50%,#fff)}
+.m .dot{position:absolute;bottom:12%;width:4px;height:4px;border-radius:50%;background:var(--acc);box-shadow:0 0 6px var(--acc)}
+.m .sub{display:block;font-size:7.5px;font-weight:700;letter-spacing:0;opacity:.85;max-width:92%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cnt{position:absolute;top:-3px;right:-3px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--acc);color:#0b1020;font-size:11px;font-weight:800;display:grid;place-items:center;text-shadow:none;box-shadow:0 0 8px var(--acc)}
+.m.cible{outline:3px solid var(--acc);outline-offset:3px}
+.hub{position:absolute;left:0;top:0;border-radius:50%;display:grid;place-content:center;justify-items:center;text-align:center;gap:2px}
+.hub b{font-size:clamp(22px,6.4vw,32px);font-weight:800;letter-spacing:-.02em;line-height:1.05}
+.hub span{font-size:14px;color:var(--dim);font-weight:600}
+.hub small{font-size:12px;color:var(--dim);margin-top:4px;max-width:150px}
+.hub .big{font-size:clamp(40px,12vw,56px);line-height:1}
+.hub em{font-style:normal;font-size:13px;font-weight:700;color:var(--acc)}
+.tree{width:84px;height:62px;margin-bottom:-2px;overflow:visible}
+.av{position:absolute;left:0;top:0;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:800;background:rgba(10,14,28,.8);border:2px solid;text-shadow:none;will-change:transform}
+.povlab{position:absolute;left:0;right:0;top:0;text-align:center;font-size:clamp(26px,7.5vw,38px);font-weight:800;letter-spacing:-.02em;line-height:1.05;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+.povlab span{display:block;font-size:14px;font-weight:600;color:var(--dim);margin-top:4px;letter-spacing:0}
+
+/* Bas de l'écran : pilule (mois) ou fiche du jour (jours) */
+.pill{position:fixed;z-index:5;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 22px);display:flex;align-items:center;gap:4px;padding:4px;border-radius:30px;height:56px}
+.pill p{margin:0 6px;font-size:14px;font-weight:600;white-space:nowrap}
+.jinfo{position:fixed;left:80px;right:80px;z-index:5;bottom:calc(env(safe-area-inset-bottom) + 24px);text-align:center;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.5)}
+.jinfo b{display:block;font-size:17px}
+.jinfo>span{font-size:13px;color:var(--dim)}
+.notes{list-style:none;margin:8px auto 0;padding:0;max-width:300px;display:flex;flex-direction:column;gap:4px;pointer-events:auto}
+.notes.tout{max-height:36vh;overflow:auto}
+.notes li{display:flex;align-items:center;gap:8px;text-align:start;background:rgba(0,0,0,.25);border-radius:12px;padding:2px 2px 2px 10px}
+.notes em{font-style:normal;font-size:11px;font-weight:800;color:var(--acc);white-space:nowrap}
+.notes span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.notes button{width:36px;height:36px;font-size:18px;color:var(--dim)}
+.notes .txt{flex:1;width:auto;height:auto;min-height:36px;padding:0;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--ink)}
+.notes li.lplus{background:none;justify-content:center;padding:0}
+.notes .plus{width:auto;height:32px;padding:0 12px;font-size:13px;font-weight:700;color:var(--acc)}
+
+/* Boutons ronds du bas : + (droite) et aujourd'hui (gauche) */
+.fab{position:fixed;z-index:7;right:16px;bottom:calc(env(safe-area-inset-bottom) + 22px);width:56px;height:56px;border-radius:50%;font-size:30px;font-weight:300;display:grid;place-items:center;line-height:1}
+.fabg{position:fixed;z-index:7;left:16px;bottom:calc(env(safe-area-inset-bottom) + 22px);width:56px;height:56px;border-radius:50%;display:grid;place-content:center;text-align:center;line-height:1;gap:2px}
+.fabg b{font-size:20px;font-weight:800}
+.fabg small{font-size:9px;font-weight:800;color:var(--acc);text-transform:uppercase;letter-spacing:.06em}
+.fab:active,.fabg:active{transform:scale(.92)}
+
+/* Feuille d'écriture (arrivée avec un léger rebond) */
+.sheet{position:fixed;z-index:9;left:50%;bottom:calc(env(safe-area-inset-bottom) + 12px);width:min(440px,calc(100% - 24px));transform:translateX(-50%);border-radius:28px;padding:16px;display:flex;flex-direction:column;gap:12px;transition:transform .35s cubic-bezier(.2,1.2,.3,1),opacity .25s;animation:monte .5s cubic-bezier(.2,1.25,.3,1)}
+@keyframes monte{from{transform:translate(-50%,60px);opacity:0}}
+.sheet.drag{transform:translate(-50%,75%);opacity:.35}
+.sheet textarea{width:100%;min-height:84px;resize:none;border:0;outline:0;background:rgba(0,0,0,.18);border-radius:16px;padding:12px 14px;color:var(--ink);font-size:16px;line-height:1.4;font-family:inherit}
+.sheet textarea::placeholder{color:rgba(255,255,255,.55)}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chip{height:36px;padding:0 14px;border-radius:18px;background:rgba(255,255,255,.12);font-size:14px;font-weight:600}
+.chip[aria-pressed=true]{background:#fff;color:#0b1020;text-shadow:none}
+.sheet input[type=time]{height:36px;border:0;border-radius:18px;padding:0 12px;background:rgba(255,255,255,.12);color:var(--ink);font-size:16px;font-family:inherit;color-scheme:dark}
+.poignee{flex:1;min-height:48px;border-radius:16px;background:color-mix(in srgb,var(--acc) 24%,transparent);display:flex;align-items:center;justify-content:center;gap:10px;font-weight:700;font-size:15px;touch-action:none;cursor:grab}
+.poignee[aria-disabled=true]{opacity:.4;cursor:default}
+.poignee i{font-style:normal;letter-spacing:2px;opacity:.8;display:inline-block}
+/* Astuce de première fois : la poignée « montre » le geste de glisser */
+@keyframes astuce{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(12px)}40%,80%{transform:translateX(0)}}
+.poignee.astuce i{animation:astuce 1.6s ease .3s 2}
+.lien{min-height:44px;padding:0 12px;font-size:14px;font-weight:600;color:var(--dim)}
+.ghost{position:fixed;z-index:20;left:0;top:0;max-width:200px;padding:10px 14px;border-radius:16px;background:rgba(255,255,255,.2);backdrop-filter:blur(14px) saturate(1.6);-webkit-backdrop-filter:blur(14px) saturate(1.6);box-shadow:0 10px 30px rgba(0,0,0,.35),0 0 24px color-mix(in srgb,var(--acc) 40%,transparent),inset 0 1px 0 rgba(255,255,255,.5);font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+/* Confirmation ; avec « Annuler » elle reste 5 s et devient cliquable */
+.toast{position:fixed;z-index:21;left:50%;top:calc(env(safe-area-inset-top) + 130px);transform:translateX(-50%);padding:10px 16px;border-radius:20px;background:rgba(255,255,255,.92);color:#0b1020;font-size:14px;font-weight:700;animation:pop2 2.4s ease forwards;pointer-events:none;white-space:nowrap}
+.toast.act{pointer-events:auto;display:flex;align-items:center;gap:10px;padding:4px 6px 4px 16px;animation:pop3 5s ease forwards}
+.toast button{min-height:36px;padding:0 10px;border-radius:14px;color:#0a6fa8;font-weight:800}
+@keyframes pop2{0%{opacity:0;transform:translate(-50%,-8px)}10%,80%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
+@keyframes pop3{0%{opacity:0;transform:translate(-50%,-8px)}5%,90%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
+/* VOIX : bouton micro (au-dessus du +) et feuille « Parler » */
+.fabm{position:fixed;z-index:7;right:16px;bottom:calc(env(safe-area-inset-bottom) + 90px);width:56px;height:56px;border-radius:50%;display:grid;place-items:center}
+.fabm:active{transform:scale(.92)}
+.fabm svg,.micb svg{width:24px;height:24px}
+.parler{max-height:calc(100dvh - 40px);overflow:auto}
+.parler h3{margin:0;font-size:17px;font-weight:800}
+.parler .aide{margin:0;font-size:13px;color:var(--dim)}
+.micb{height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:800;font-size:16px;background:color-mix(in srgb,var(--acc) 30%,transparent)}
+.micb.on{background:#ff5a5f;color:#fff;animation:pouls 1.4s ease-in-out infinite}
+@keyframes pouls{0%,100%{box-shadow:0 0 0 0 rgba(255,90,95,.55)}50%{box-shadow:0 0 0 12px rgba(255,90,95,0)}}
+.partiel{color:var(--dim);font-style:italic;font-size:14px;min-height:20px;margin:0}
+.carte{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:18px;background:rgba(0,0,0,.25);border-left:4px solid var(--c,var(--acc))}
+.carte.off{opacity:.45}
+.carte input[type=text]{width:100%;height:40px;border:0;border-radius:12px;padding:0 12px;background:rgba(255,255,255,.1);color:var(--ink);font-size:16px;font-family:inherit}
+.carte select,.carte input[type=date],.carte input[type=time]{height:36px;border:0;border-radius:18px;padding:0 10px;background:rgba(255,255,255,.12);color:var(--ink);font-size:16px;font-family:inherit;color-scheme:dark}
+.carte select option{background:#1a2038;color:#fff}
+.carte .tete{display:flex;align-items:center;gap:8px}
+.carte .tete b{flex:1;font-size:13px;color:var(--c,var(--acc))}
+.carte .tete button{width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.1);font-size:16px}
+.carte small{font-size:12px;color:var(--dim)}
+.erreur{margin:0;font-size:13px;color:#ffb3b0}
+.btnp{min-height:48px;border-radius:16px;font-weight:800;font-size:15px;background:var(--acc);color:#0b1020;text-shadow:none;padding:0 16px}
+.btnp:disabled{opacity:.4}
+@media (prefers-reduced-motion:reduce){.micb.on{animation:none}}
+@media (prefers-reduced-motion:reduce){.sheet,.toast,.poignee.astuce i{animation:none}.lthumb{transition:none}#scene{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="app"></div>
+<div id="load">Chargement de la 3D…</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<!-- Voix hors Claude : dictée du navigateur + analyse des phrases par notre fonction Netlify -->
+<script src="voix-navigateur.js"></script>
+<script>
+{
+/* ============================================================
+   1. ÉTAT PARTAGÉ entre React (le DOM) et Babylon (la 3D)
+   G contient la géométrie de la roue, l'animation et les couleurs de la lentille.
+   ============================================================ */
+const h = React.createElement;
+const { useState, useEffect, useLayoutEffect, useRef, useMemo } = React;
+const MAX = 48;                                   // lentilles max gérées par le shader (31 jours + interface)
+const MOIS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const COURT = ['JAN','FÉV','MAR','AVR','MAI','JUIN','JUIL','AOÛT','SEPT','OCT','NOV','DÉC'];
+const JOURS = ['Dimanche','Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'];
+const LETTRE = ['D','L','M','M','J','V','S'];     // initiale du jour de la semaine (dimanche = 0)
+const lerp = (a, b, t) => a + (b - a) * t;
+const G = {
+  R: 140, cx: 0, cy: 0, p: 0, n: 12, t: 0,       // roue : rayon, centre, position, nombre de crans, vue (0 roue / 1 POV)
+  ang: null, tcol: [], pasPx: 80, cible: null,     // POV : angles des points ; couleurs des points ; sélection
+  U: null,                                         // couleurs de la lentille (mélangées pendant les transitions)
+  vit: 0,                                          // vitesse de rotation (crans/ms) → dispersion du verre
+  ox: 0, oy: 0,                                    // décalage de parallaxe du calque des badges (px)
+  actif: 0,                                        // dernière interaction (la dérive au repos s'éteint ensuite)
+  until: 0,                                        // rendu 3D à la demande : on dessine jusqu'à cette heure
+  awake(ms) { G.until = Math.max(G.until, performance.now() + ms); },
+};
+
+/* ============================================================
+   2. LENTILLES : une même géométrie vue à travers 4 prismes
+   u = couleurs envoyées au shader et à la 3D (fond, teinte du verre, anneau, points, dispersion)
+   La couleur « tick » teinte aussi l'irisation holographique.
+   ============================================================ */
+const LENSES = [
+  { id: 'agenda',  nom: 'Agenda',  acc: '#64d2ff', page: '#0b1020',
+    u: { bgA: [.102,.141,.251], bgB: [.043,.063,.125], tint: [1,1,1],     ring: [1,1,1],      tick: [.39,.82,1],  prism: 1 } },
+  { id: 'cycle',   nom: 'Cycle',   acc: '#ff8a80', page: '#150810',
+    u: { bgA: [.235,.09,.15],  bgB: [.075,.03,.055], tint: [1,.86,.88],  ring: [1,.86,.88],   tick: [1,.54,.5],   prism: 1.6 } },
+  { id: 'rituels', nom: 'Rituels', acc: '#f4b860', page: '#08120c',
+    u: { bgA: [.11,.2,.135],   bgB: [.03,.07,.045],  tint: [.9,1,.9],    ring: [.91,.85,.7],  tick: [.96,.72,.38], prism: 1.3 } },
+  { id: 'atelier', nom: 'Atelier', acc: '#9fe1ff', page: '#0a0f22',
+    u: { bgA: [.1,.15,.29],    bgB: [.035,.05,.12],  tint: [.88,.96,1],  ring: [.85,.9,1],    tick: [1,.72,.42],  prism: 2 } },
+];
+const lensDe = (id) => LENSES.find((l) => l.id === id) || LENSES[0];
+G.U = JSON.parse(JSON.stringify(LENSES[0].u));
+const mixU = (a, b, t) => {
+  const o = {};
+  for (const k in b) o[k] = Array.isArray(b[k]) ? b[k].map((v, i) => lerp(a[k][i], v, t)) : lerp(a[k], b[k], t);
+  return o;
+};
+
+// Types de notes selon la lentille
+const TYPES = {
+  agenda:  [['evt', 'Évent'], ['rappel', 'Rappel'], ['journal', 'Journal']],   // Journal = ce qui s'est passé (le passé)
+  cycle:   [['symptome', 'Symptôme'], ['humeur', 'Humeur'], ['rappel', 'Rappel']],
+  rituels: [['rituel', 'Rituel'], ['gratitude', 'Gratitude']],
+  atelier: [['idee', 'Idée'], ['tache', 'Tâche'], ['souvenir', 'Souvenir']],
+};
+const nomType = (t) => (Object.values(TYPES).flat().find((x) => x[0] === t) || [, 'Note'])[1];
+
+/* ============================================================
+   3. CALENDRIERS DES LENTILLES (lune, saisons, cycle)
+   ============================================================ */
+const SYN = 29.530588853, REF = Date.UTC(2000, 0, 6, 18, 14) / 864e5;
+const ageLune = (y, m, d) => { const t = Date.UTC(y, m, d) / 864e5 - REF; return ((t % SYN) + SYN) % SYN; };
+function luneDuJour(y, m, d) {
+  const a0 = ageLune(y, m, d), a1 = ageLune(y, m, d + 1);
+  if (a1 < a0) return 'nouvelle';
+  if (a0 < SYN / 2 && a1 >= SYN / 2) return 'pleine';
+  return null;
+}
+const SAISONS = { 2: [20, 'Équinoxe'], 5: [21, 'Solstice'], 8: [22, 'Équinoxe'], 11: [21, 'Solstice'] };
+const PHASES = [{ nom: 'Règles', col: '#ff5a5f' }, { nom: 'Folliculaire', col: '#ffb38a' }, { nom: 'Ovulation', col: '#ffd166' }, { nom: 'Lutéale', col: '#c98aa1' }];
+function phaseDe(y, m, d, c) {
+  if (!c || !c.debut) return null;
+  const [Y, M, D] = c.debut.split('-').map(Number);
+  if (!Y || !M || !D) return null;
+  const L = c.duree || 28, P = c.regles || 5;
+  const diff = Math.round((Date.UTC(y, m, d) - Date.UTC(Y, M - 1, D)) / 864e5);
+  const k = ((diff % L) + L) % L;
+  const ph = k < P ? 0 : (k >= L - 15 && k <= L - 13) ? 2 : k < L - 15 ? 1 : 3;
+  return { k, ph, L };
+}
+const nbJours = (y, m) => new Date(y, m + 1, 0).getDate();
+
+/* ============================================================
+   4. DONNÉES : notes privées, notes partagées (Atelier), réglages du cycle, présence
+   ============================================================ */
+const S = { notes: [], partage: [], cycle: null, pairs: [], noms: {}, voix: { dict: false, sample: false } };
+const ABOS = new Map();
+// dict = la dictée (voix → texte), sample = Claude (texte → éléments rangés) ; null tant qu'indisponibles
+const D = { db: null, uid: null, user: null, room: null, dict: null, sample: null };
+const pub = (k, v) => { S[k] = v; (ABOS.get(k) || []).forEach((f) => f(v)); G.awake(300); };
+const garder = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function useS(k) {
+  const [v, setV] = useState(S[k]);
+  useEffect(() => {
+    if (!ABOS.has(k)) ABOS.set(k, new Set());
+    ABOS.get(k).add(setV); setV(S[k]);
+    return () => ABOS.get(k).delete(setV);
+  }, [k]);
+  return v;
+}
+async function nomsPour(ids) {
+  const manquants = [...new Set(ids)].filter((id) => id && !(id in S.noms));
+  if (!manquants.length || !D.user || !D.user.profiles) return;
+  try {
+    const ps = await D.user.profiles(manquants);
+    const n = { ...S.noms };
+    manquants.forEach((id) => { n[id] = (ps && ps[id] && ps[id].name) || ''; });
+    pub('noms', n);
+  } catch (e) {}
+}
+const initiales = (nom) => (nom || '?').split(/\s+/).map((x) => x[0] || '').join('').slice(0, 2).toUpperCase() || '?';
+const couleurDe = (id) => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return ['#ffb86b', '#9fe1ff', '#7bd389', '#ff8a80', '#f4b860', '#c9a7ff'][x % 6]; };
+
+async function donneesInit() {
+  try { const r = localStorage.getItem('roue-notes'); if (r) pub('notes', JSON.parse(r)); } catch (e) {}
+  try { const c = localStorage.getItem('roue-cycle'); if (c) pub('cycle', JSON.parse(c)); } catch (e) {}
+  // APPLI AUTONOME (hors Claude) : la voix passe par le navigateur et par notre fonction Netlify.
+  // Voir voix-navigateur.js. Si la page est ouverte dans Claude (artefact), c'est le bloc d'après qui prend le relais.
+  if (window.VoixNavigateur && !window.claude) {
+    D.dict = VoixNavigateur.dictee();          // null si le navigateur ne sait pas faire la dictée
+    D.sample = VoixNavigateur.analyseur();     // appelle /.netlify/functions/analyser
+    pub('voix', { dict: !!D.dict, sample: !!D.sample });
+  }
+  if (!window.claude || !claude.use) return;
+  // Voix : on récupère la dictée et Claude à part, sans bloquer le reste du chargement.
+  // null = pas disponible ici (ex. Safari / appli mobile pour la dictée) → on garde la saisie au clavier
+  Promise.all([claude.use('dictation'), claude.use('sample')]).then(([dc, sp]) => {
+    D.dict = dc; D.sample = sp;
+    pub('voix', { dict: !!dc, sample: !!sp });
+  }).catch(() => {});
+  const [db, user, room] = await Promise.all([claude.use('db'), claude.use('user'), claude.use('room')]);
+  D.user = user; D.room = room;
+  D.uid = user ? await user.id() : null;
+  if (db && D.uid) {
+    D.db = db;
+    db.collection('data/users/' + D.uid).onSnapshot((snap) => {
+      const l = []; let cyc = null;
+      snap.docs.forEach((d) => { const x = { id: d.id, ...d.data() }; if (x.kind === 'cycle') cyc = x; else l.push(x); });
+      pub('notes', l); garder('roue-notes', l);
+      if (cyc) { pub('cycle', cyc); garder('roue-cycle', cyc); }
+    }, () => { D.db = null; });
+    db.collection('atelier').onSnapshot((snap) => {
+      const l = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      pub('partage', l); nomsPour(l.map((x) => x.by));
+    }, () => {});
+  }
+  if (room) {
+    room.onPeers((ch) => {
+      const l = ch.peers.filter((p) => !p.isMe && p.kind === 'viewer');
+      pub('pairs', l); nomsPour(l.map((p) => p.by || (p.presence && p.presence.id)));
+    }, () => {});
+    presence(D.dernier || {});
+  }
+}
+function presence(p) {
+  D.dernier = p;
+  if (D.room) D.room.presence({ ...p, id: D.uid || null }).catch(() => {});
+}
+// Écrire un document de note (création, modification, restauration) au bon endroit :
+// dossier partagé de l'Atelier si la note a un auteur (by), sinon dossier privé ; repli navigateur
+async function noteEcrire(id, doc) {
+  if (D.db) {
+    try { await D.db.collection(doc.by ? 'atelier' : 'data/users/' + D.uid).doc(id).set(doc); return; } catch (e) {}
+  }
+  const l = S.notes.some((n) => n.id === id) ? S.notes.map((n) => (n.id === id ? { id, ...doc } : n)) : [...S.notes, { id, ...doc }];
+  pub('notes', l); garder('roue-notes', l);
+}
+function noteAjouter(n) {
+  const id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const doc = { ...n, cree: Date.now() };
+  if (n.lens === 'atelier' && D.db) doc.by = D.uid;
+  return noteEcrire(id, doc);
+}
+// Modifier : on garde tout ce que la note avait (lentille, auteur…), on remplace les champs donnés
+function noteModifier(x, champs) { const { id, ...reste } = x; return noteEcrire(id, { ...reste, ...champs }); }
+// Restaurer après « Annuler » : la note revient telle quelle, avec le même identifiant
+function noteRestaurer(x) { const { id, ...doc } = x; return noteEcrire(id, doc); }
+async function noteSuppr(x) {
+  if (D.db) {
+    try { await D.db.collection(x.by ? 'atelier' : 'data/users/' + D.uid).doc(x.id).delete(); return; } catch (e) {}
+  }
+  const l = S.notes.filter((n) => n.id !== x.id); pub('notes', l); garder('roue-notes', l);
+}
+async function cycleSauver(c) {
+  const doc = { kind: 'cycle', debut: c.debut || '', duree: c.duree || 28, regles: c.regles || 5 };
+  pub('cycle', doc); garder('roue-cycle', doc);
+  if (D.db) { try { await D.db.collection('data/users/' + D.uid).doc('_cycle').set(doc); } catch (e) {} }
+}
+
+/* ============================================================
+   5. COMPOSANT <Glass> : le « package » liquid glass
+   Inscription dans le registre AVANT l'affichage (useLayoutEffect) :
+   sinon une image peut être dessinée avec le texte mais sans son verre
+   (clignotement quand on passe des mois aux jours).
+   ============================================================ */
+const REG = new Set();
+let REGtri = null;
+function Glass({ as = 'div', r = 24, z = 0, className = '', children, gref, ...rest }) {
+  const ref = useRef(null);
+  const poser = (el) => { ref.current = el; if (gref) gref(el); };
+  useLayoutEffect(() => {
+    const it = { el: ref.current, r, z };
+    REG.add(it); REGtri = null; G.awake(400);
+    return () => { REG.delete(it); REGtri = null; G.awake(400); };
+  }, [r, z]);
+  return h(as, { ref: poser, className: 'glass ' + className, ...rest }, children);
+}
+
+/* ============================================================
+   6. GÉOMÉTRIE POV et MISE EN PAGE
+   ============================================================ */
+const wrapN = (d, n) => ((d % n) + n * 1.5) % n - n / 2;
+const mod = (x, n) => ((x % n) + n) % n;
+function pov() {
+  const W = innerWidth, H = innerHeight;
+  const Rw = 4, recul = 2.4, Hc = 1.4;
+  const f = (W / 2) / Math.tan(40 * Math.PI / 180);
+  const fov = Math.min(2.6, 2 * Math.atan((H / 2) / f));
+  const phi = 0.85 * Math.atan(Hc / (Rw + recul)), cs = Math.cos(phi), sn = Math.sin(phi);
+  const cam = (x, y, z) => ({ x, y: y * cs + z * sn, z: -y * sn + z * cs });
+  const point = (a) => cam(Rw * Math.sin(a), -Hc, Rw * Math.cos(a) + recul);
+  return { f, fov, Rw, point, zFace: point(0).z };
+}
+const H2f = (P) => (innerHeight / 2) / Math.tan(P.fov / 2);
+function layoutPov(p, n, e) {
+  const P = pov(), fp = H2f(P), cx = innerWidth / 2, cy = innerHeight * 0.5;
+  const base = Math.max(56, Math.min(88, innerWidth * 0.18)) * (n > 12 ? 0.72 : 1);
+  const GAP = 14;
+  const taille = (u) => base * (0.55 + 0.75 * Math.exp(-0.55 * Math.pow(u, 1.5)));
+  const decal = (dm) => {
+    const u = Math.abs(dm), m = Math.max(1, Math.ceil(u * 8));
+    let acc = 0;
+    for (let j = 0; j < m; j++) acc += taille((j + 0.5) * u / m) + GAP;
+    return Math.sign(dm) * acc * u / m;
+  };
+  const projX = (a) => { const c = P.point(a); return fp * c.x / c.z; };
+  let amax = 0;
+  while (amax < Math.PI && P.point(amax + 0.02).z > 0.6) amax += 0.02;
+  const xmax = projX(amax);
+  const angPour = (dx) => {
+    if (Math.abs(dx) >= xmax) return null;
+    let lo = 0, hi = amax;
+    for (let j = 0; j < 22; j++) { const m = (lo + hi) / 2; if (projX(m) < Math.abs(dx)) lo = m; else hi = m; }
+    return Math.sign(dx) * (lo + hi) / 2;
+  };
+  G.ang = [];
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const dm = wrapN(i - p, n), dme = dm * e, k = Math.max(0, 1 - Math.abs(dm));
+    const dx = decal(dme), tl = taille(Math.abs(dme));
+    const ang = angPour(dx);
+    const vis = ang !== null && Math.abs(dx) < innerWidth / 2 + tl;
+    G.ang[i] = ang !== null ? ang : (Math.sign(dme) || 1) * Math.max(amax, Math.abs(dme) * 2 * Math.PI / n);
+    const c = P.point(ang !== null ? ang : (Math.sign(dme) || 1) * amax * 0.999);
+    pts.push({ dm, k, vis, sx: cx + dx, sy: cy - fp * c.y / c.z, taille: tl });
+  }
+  G.pasPx = decal(1);
+  return pts;
+}
+function polaire(x1, y1, x2, y2, t, cx, cy) {
+  const a1 = Math.atan2(y1 - cy, x1 - cx), a2 = Math.atan2(y2 - cy, x2 - cx);
+  let da = a2 - a1;
+  if (da > Math.PI) da -= 2 * Math.PI;
+  if (da < -Math.PI) da += 2 * Math.PI;
+  const r = lerp(Math.hypot(x1 - cx, y1 - cy), Math.hypot(x2 - cx, y2 - cy), t), a = a1 + da * t;
+  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+
+/* ============================================================
+   7. ANIMATION : ressort (moteur unique des mouvements), tween (couleurs), FLIP
+   ============================================================ */
+const ease = (u) => 1 - Math.pow(1 - u, 3);
+const easeIO = (u) => u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+const reduit = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Tween : réservé aux fondus de couleur (changement de lentille)
+function tween(a, b, duree, pas, fin, courbe = ease) {
+  const t0 = performance.now(), r = reduit();
+  let id = 0;
+  const f = (now) => {
+    const u = r ? 1 : Math.min(1, (now - t0) / duree);
+    pas(lerp(a, b, courbe(u)));
+    if (u < 1) id = requestAnimationFrame(f); else if (fin) fin();
+  };
+  id = requestAnimationFrame(f);
+  return () => cancelAnimationFrame(id);
+}
+// Ressort : tous les mouvements (arrivée, vol hero, sortie, roue ↔ POV).
+// Mouvement physique, petit rebond possible, interruptible sans à-coup.
+// k = raideur, z = amortissement (1 = sans rebond, < 1 = léger rebond), eps = précision d'arrêt
+function ressort(a, b, pas, fin, o = {}) {
+  const k = o.k || 0.00018, z = o.z || 0.82, eps = o.eps || 0.001;
+  const c = 2 * z * Math.sqrt(k);
+  let x = a, v = 0, t0 = performance.now(), id = 0;
+  if (reduit()) { pas(b); if (fin) fin(); return () => {}; }
+  const f = (now) => {
+    const dt = Math.min(32, now - t0); t0 = now;
+    v += (k * (b - x) - c * v) * dt;
+    x += v * dt;
+    if (Math.abs(b - x) < eps && Math.abs(v) < 0.00005) { pas(b); if (fin) fin(); return; }
+    pas(x);
+    id = requestAnimationFrame(f);
+  };
+  id = requestAnimationFrame(f);
+  return () => cancelAnimationFrame(id);
+}
+function flip(el, de, duree, inverse, fin, bezier = '.2,1.2,.3,1') {
+  const a = el.getBoundingClientRect();
+  const dx = (de.left + de.width / 2) - (a.left + a.width / 2);
+  const dy = (de.top + de.height / 2) - (a.top + a.height / 2);
+  const loin = `translate(${dx}px,${dy}px) scale(${de.width / a.width})`;
+  const base = el.style.transform;
+  el.style.transition = 'none';
+  el.style.transform = inverse ? base : loin + ' ' + base;
+  el.getBoundingClientRect();
+  el.style.transition = reduit() ? 'none' : `transform ${duree}ms cubic-bezier(${bezier})`;
+  el.style.transform = inverse ? loin + ' ' + base : base;
+  G.awake(duree + 150);
+  setTimeout(() => { el.style.transition = ''; if (fin) fin(); }, reduit() ? 0 : duree);
+}
+
+/* ============================================================
+   7 bis. PARALLAXE HOLOGRAPHIQUE
+   Gyroscope (inclinaison du téléphone) ou position du pointeur.
+   Trois profondeurs : poussière (loin, 2 à 6 px), anneau (milieu, 7 px),
+   badges en verre (devant, 14 px). Légère dérive au repos qui s'éteint
+   après ~9 s sans geste (pour économiser la batterie).
+   ============================================================ */
+const TILT = { x: 0, y: 0, cx: 0, cy: 0, gyro: false };
+function tiltInit() {
+  G.actif = performance.now();
+  if (reduit()) return;
+  addEventListener('pointermove', (e) => {
+    if (TILT.gyro) return;
+    TILT.cx = (e.clientX / innerWidth - 0.5) * 2;
+    TILT.cy = (e.clientY / innerHeight - 0.5) * 2;
+  }, { passive: true });
+  addEventListener('deviceorientation', (e) => {
+    if (e.gamma == null) return;
+    TILT.gyro = true;
+    const nx = Math.max(-1, Math.min(1, e.gamma / 25)), ny = Math.max(-1, Math.min(1, (e.beta - 45) / 25));
+    if (Math.abs(nx - TILT.cx) + Math.abs(ny - TILT.cy) > 0.03) G.actif = performance.now();   // vrai mouvement, pas du bruit
+    TILT.cx = nx; TILT.cy = ny;
+  });
+  // iPhone : autorisation demandée au premier toucher (peut être refusée dans le cadre de Claude)
+  const demander = () => {
+    removeEventListener('pointerdown', demander);
+    const Dv = window.DeviceOrientationEvent;
+    if (Dv && typeof Dv.requestPermission === 'function') Dv.requestPermission().catch(() => {});
+  };
+  addEventListener('pointerdown', demander);
+  const f = (now) => {
+    const amp = Math.max(0, Math.min(1, 1 - (now - G.actif - 6000) / 3000));
+    const ts = now / 1000;
+    const dx = TILT.cx + amp * 0.18 * Math.sin(ts * 0.4), dy = TILT.cy + amp * 0.14 * Math.cos(ts * 0.33);
+    const ax = TILT.x, ay = TILT.y;
+    TILT.x += (dx - TILT.x) * 0.06;
+    TILT.y += (dy - TILT.y) * 0.06;
+    // Le calque des badges et le verre bougent ensemble (même valeur G.ox / G.oy) : aucun décalage texte/verre
+    if (amp > 0 || Math.abs(TILT.x - ax) + Math.abs(TILT.y - ay) > 0.0002) {
+      G.ox = TILT.x * 14; G.oy = TILT.y * 10;
+      const tr = `translate3d(${G.ox.toFixed(2)}px,${G.oy.toFixed(2)}px,0)`;
+      document.querySelectorAll('.wheel').forEach((el) => { el.style.transform = tr; });
+      G.awake(80);
+    }
+    requestAnimationFrame(f);
+  };
+  requestAnimationFrame(f);
+}
+
+/* ============================================================
+   8. L'ANNEAU : composant unique pour les mois (n = 12) et les jours (28 à 31)
+   ============================================================ */
+function Anneau({ n, labels, longs, sousTitre, init, de, ctl, onSel, onOpen, hub, decos, avatars, cibleDe, vue, jsem, annee, viser }) {
+  const mois = n === 12;
+  const zone = useRef(null), hubR = useRef(null), mark = useRef(null), lab = useRef(null);
+  const bulles = useRef([]), avEls = useRef([]), avMeta = useRef([]);
+  const [sel, setSel] = useState(init);
+  const selRef = useRef(init);
+  const st = useRef({ p: init, v: 0, cible: null, raf: 0, doigt: null, intro: 0, hero: de ? 0 : 1, stop: null, stopH: null, stopT: null, flip: false });
+  const pasA = 2 * Math.PI / n;
+  avMeta.current = avatars;
+  G.cible = cibleDe(sel);
+  G.tcol = decos.map((d) => d.tick || null);
+
+  const geo = () => {
+    const W = innerWidth, H = innerHeight;
+    const R = Math.min(W * 0.36, H * 0.27, 230);
+    const B = mois ? Math.max(40, Math.min(72, R * 0.34)) : Math.max(28, Math.min(46, 2 * Math.PI * R / n * 0.74));
+    return { cx: W / 2, cy: H * 0.55, R, B };
+  };
+
+  const placer = () => {
+    if (!hubR.current || !mark.current || !lab.current) return;
+    const Sx = st.current, g = geo(), e = Sx.intro, t = G.t;
+    const eA = mois ? e : 1, eR = mois ? 1 : Math.max(0, e);
+    G.cx = g.cx; G.cy = g.cy; G.R = g.R * eR; G.p = Sx.p; G.n = n; G.vit = Math.abs(Sx.v);
+    const pts = layoutPov(Sx.p, n, e);
+    const pos = [];
+    let face = { haut: innerHeight / 2, sol: innerHeight / 2 };
+    bulles.current.forEach((el, i) => {
+      if (!el) return;
+      const q = pts[i], dm = q.dm, k = q.k;
+      const a = dm * eA * pasA;
+      const xw = g.cx + g.R * eR * Math.sin(a), yw = g.cy - g.R * eR * Math.cos(a);
+      const sw = (1 + (mois ? 0.42 : 0.55) * k) * (mois ? lerp(e, 1, k) : e);
+      let xp = q.sx, yp = q.sy - q.taille / 2 - 8, sp = q.taille / g.B * lerp(e, 1, k);
+      if (k > 0.5) {
+        if (de && !mois) {
+          const hf = Sx.hero;
+          xp = lerp(de.left + de.width / 2, xp, hf); yp = lerp(de.top + de.height / 2, yp, hf); sp = lerp(de.width / g.B, sp, hf);
+        }
+        face = { haut: yp - sp * g.B / 2, sol: q.sy };
+      }
+      const [x, y] = t <= 0.001 ? [xw, yw] : t >= 0.999 ? [xp, yp] : polaire(xw, yw, xp, yp, t, g.cx, g.cy);
+      const s = Math.max(0.01, lerp(sw, sp, t));
+      const cache = t > 0.5 && !q.vis;
+      el.style.display = cache ? 'none' : '';
+      el.style.width = el.style.height = g.B + 'px';
+      el.style.zIndex = String(100 - Math.round(Math.abs(dm) * 3));
+      el.style.opacity = String(lerp(1, 1 - 0.3 * Math.min(1, Math.abs(dm) / 2.5), t));
+      el.style.transform = `translate3d(${x - g.B / 2}px,${y - g.B / 2}px,0) scale(${s})`;
+      // Rectangle donné au shader sans mesure (le décalage de parallaxe est ajouté au rendu)
+      el._g = cache ? null : [x - s * g.B / 2, y - s * g.B / 2, s * g.B, s * g.B];
+      el.classList.toggle('on', Math.abs(dm) < 0.5);
+      pos[i] = { x, y, d: s * g.B, vis: !cache };
+    });
+    avEls.current.forEach((el, k) => {
+      const a = avMeta.current[k]; if (!el || !a) return;
+      const q = pos[a.idx];
+      if (!q || !q.vis) { el.style.display = 'none'; return; }
+      el.style.display = '';
+      el.style.transform = `translate3d(${q.x + (a.rang - (a.nb - 1) / 2) * 22}px,${q.y - q.d / 2 - 16}px,0)`;
+    });
+    const d = g.R * 1.12, sh = Math.max(0.001, (1 - t) * (mois ? e : 1));
+    const hs = hubR.current.style;
+    hs.width = hs.height = d + 'px';
+    hs.left = g.cx - d / 2 + 'px'; hs.top = g.cy - d / 2 + 'px';
+    hs.display = t > 0.98 ? 'none' : '';
+    if (!Sx.flip) {
+      hs.transform = `scale(${sh})`;
+      hubR.current._g = t > 0.98 ? null : [g.cx - d * sh / 2, g.cy - d * sh / 2, d * sh, d * sh];
+    } else hubR.current._g = null;                 // pendant le vol hero : mesuré par le navigateur
+    const ys = lerp(g.cy - g.R * eR - g.B * 0.78 - 16, face.haut - 18, t);
+    mark.current.style.transform = `translate3d(${g.cx}px,${ys}px,0)`;
+    mark.current.style.opacity = String(Math.max(0, Math.min(1, e)));
+    lab.current.style.transform = `translate3d(0,${face.sol + 26}px,0)`;
+    lab.current.style.opacity = String(Math.max(0, Math.min(1, t)));
+    lab.current.style.display = t < 0.02 ? 'none' : '';
+    const idx = mod(Math.round(Sx.p), n);
+    if (idx !== selRef.current) {
+      selRef.current = idx; setSel(idx); onSel(idx);
+      if (navigator.vibrate) try { navigator.vibrate(3); } catch (err) {}
+    }
+    G.awake(250);
+  };
+
+  // Ressort critique de la rotation : arrêt pile sur un cran
+  const animer = () => {
+    const Sx = st.current;
+    cancelAnimationFrame(Sx.raf);
+    let t0 = performance.now();
+    const pas = (now) => {
+      const dt = Math.min(32, now - t0); t0 = now;
+      const k = 0.00022, c = 2 * Math.sqrt(k);
+      Sx.v += (k * (Sx.cible - Sx.p) - c * Sx.v) * dt;
+      Sx.p += Sx.v * dt;
+      if (Math.abs(Sx.cible - Sx.p) < 0.0005 && Math.abs(Sx.v) < 0.00002) { Sx.p = Sx.cible; Sx.v = 0; placer(); return; }
+      placer();
+      Sx.raf = requestAnimationFrame(pas);
+    };
+    Sx.raf = requestAnimationFrame(pas);
+  };
+  const tourner = (k) => { const Sx = st.current; Sx.cible = Math.round(Sx.cible ?? Sx.p) + k; animer(); };
+  const amener = (i) => { const Sx = st.current; Sx.cible = Math.round(Sx.p) + Math.round(wrapN(i - Sx.p, n)); animer(); };
+  ctl.current.tourner = tourner;
+  ctl.current.amener = amener;
+
+  // Entrée et sortie, toutes en ressort
+  useLayoutEffect(() => {
+    const Sx = st.current;
+    placer();
+    const enPov = G.t > 0.5;
+    if (de && !mois && !enPov) { Sx.flip = true; flip(hubR.current, de, 600, false, () => { Sx.flip = false; placer(); }); }
+    if (de && !mois && enPov) Sx.stopH = ressort(0, 1, (v) => { Sx.hero = v; placer(); }, null, { k: 0.0002, z: 0.78 });
+    Sx.stop = ressort(0, 1, (v) => { Sx.intro = v; placer(); }, null, { k: 0.00016, z: 0.72 });
+    // Sortie : sans rebond (z = 1) pour ne jamais passer « sous zéro »
+    ctl.current.sortir = (fin) => {
+      if (Sx.stop) Sx.stop(); if (Sx.stopH) Sx.stopH();
+      cancelAnimationFrame(Sx.raf);
+      const enP = G.t > 0.5;
+      Sx.stop = ressort(Sx.intro, 0, (v) => { Sx.intro = v; placer(); }, fin, { k: 0.0003, z: 1, eps: 0.01 });
+      if (de && enP) Sx.stopH = ressort(Sx.hero, 0, (v) => { Sx.hero = v; placer(); }, null, { k: 0.0003, z: 1 });
+      if (de && !enP) { Sx.flip = true; flip(hubR.current, de, 520, true, null, '.45,0,.25,1'); }
+    };
+    const onResize = () => placer();
+    addEventListener('resize', onResize);
+    zone.current.focus({ preventScroll: true });
+    return () => {
+      removeEventListener('resize', onResize);
+      cancelAnimationFrame(Sx.raf);
+      if (Sx.stop) Sx.stop(); if (Sx.stopH) Sx.stopH(); if (Sx.stopT) Sx.stopT();
+    };
+  }, []);
+
+  // Roue ↔ POV : même ressort, interruptible (on peut re-cliquer pendant la transition)
+  useEffect(() => {
+    const Sx = st.current, fin = vue === 'pov' ? 1 : 0;
+    if (G.t === fin) return;
+    if (Sx.stopT) Sx.stopT();
+    Sx.stopT = ressort(G.t, fin, (v) => { G.t = v; placer(); }, null, { k: 0.00012, z: 0.9 });
+  }, [vue]);
+
+  // Mois seulement : changer d'année fait faire un tour complet à l'anneau ;
+  // « aujourd'hui » (viser) amène en plus le mois actuel en haut
+  const anRef = useRef(annee), viseRef = useRef(viser ? viser.k : null);
+  useEffect(() => {
+    if (!mois) return;
+    const Sx = st.current, dy = (annee || 0) - (anRef.current || 0);
+    const nouveau = viser && viser.k !== viseRef.current;
+    anRef.current = annee; viseRef.current = viser ? viser.k : null;
+    if (!dy && !nouveau) return;
+    let c = Math.round(Sx.cible ?? Sx.p);
+    if (nouveau) c = Math.round(Sx.p) + Math.round(wrapN(viser.m - Sx.p, n));
+    if (dy) c += n * Math.sign(dy);
+    Sx.cible = c; animer();
+  }, [annee, viser && viser.k]);
+
+  useEffect(() => { placer(); }, [decos, avatars]);
+
+  const angle = (e) => Math.atan2(e.clientX - G.cx, -(e.clientY - G.cy));
+  const down = (e) => {
+    const Sx = st.current;
+    cancelAnimationFrame(Sx.raf); Sx.cible = null; Sx.v = 0;
+    Sx.doigt = { a: angle(e), x: e.clientX, y: e.clientY, lx: e.clientX, t: performance.now(), bouge: false };
+    zone.current.setPointerCapture(e.pointerId);
+  };
+  const move = (e) => {
+    const Sx = st.current, d = Sx.doigt; if (!d) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) d.bouge = true;
+    if (!d.bouge) return;
+    let dp;
+    if (G.t > 0.5) dp = -(e.clientX - d.lx) / (G.pasPx || 80);
+    else {
+      if (Math.hypot(e.clientX - G.cx, e.clientY - G.cy) < 24) return;
+      const a = angle(e);
+      let da = a - d.a;
+      if (da > Math.PI) da -= 2 * Math.PI;
+      if (da < -Math.PI) da += 2 * Math.PI;
+      dp = -da / pasA;
+      d.a = a;
+    }
+    const now = performance.now(), dt = Math.max(1, now - d.t);
+    Sx.v = 0.7 * Sx.v + 0.3 * (dp / dt);
+    Sx.p += dp; d.lx = e.clientX; d.t = now;
+    placer();
+  };
+  const up = (e) => {
+    const Sx = st.current, d = Sx.doigt; if (!d) return;
+    Sx.doigt = null;
+    if (!d.bouge) return toucher(e.clientX, e.clientY);
+    if (performance.now() - d.t > 80) Sx.v = 0;
+    Sx.cible = Math.round(Sx.p + Sx.v * 420);
+    animer();
+  };
+  const toucher = (x, y) => {
+    const dans = (el) => { const b = el.getBoundingClientRect(); const rx = b.width / 2; return rx > 0 && Math.hypot(x - b.left - rx, y - b.top - b.height / 2) <= rx; };
+    if (onOpen && dans(hubR.current)) return onOpen(selRef.current, hubR.current.getBoundingClientRect());
+    const i = bulles.current.findIndex((el) => el && el.style.display !== 'none' && dans(el));
+    if (i < 0) { st.current.cible = Math.round(st.current.p); return animer(); }
+    if (i === selRef.current) { if (onOpen) onOpen(i, bulles.current[i].getBoundingClientRect()); }
+    else amener(i);
+  };
+  const touche = (e) => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); tourner(1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); tourner(-1); }
+    if (e.key === 'Enter' && onOpen) onOpen(selRef.current, bulles.current[selRef.current].getBoundingClientRect());
+  };
+  useEffect(() => {
+    const z = zone.current; let t = 0;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const now = Date.now(); if (now - t < 110) return; t = now;
+      tourner(Math.sign(Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX));
+    };
+    z.addEventListener('wheel', onWheel, { passive: false });
+    return () => z.removeEventListener('wheel', onWheel);
+  }, []);
+
+  return h(React.Fragment, null,
+    h('div', { className: 'wheel', 'aria-hidden': true, style: { transform: `translate3d(${G.ox}px,${G.oy}px,0)` } },
+      h('i', { className: 'mark', ref: mark }),
+      h('div', { className: 'povlab', ref: lab }, longs[sel], h('span', null, sousTitre)),
+      h(Glass, { r: 999, z: 1, className: 'hub', gref: (el) => (hubR.current = el) }, hub(sel)),
+      labels.map((lb, i) => {
+        const dc = decos[i] || {};
+        const dow = jsem ? jsem[i] : null;            // jours : 0 = dimanche … 6 = samedi
+        // Sous-titre : l'info de la lentille (J1, pleine lune…) sinon l'initiale du jour
+        const sub = dc.sub || (dow !== null ? LETTRE[dow] : null);
+        return h(Glass, { key: i, r: 999, z: 2, className: 'm' + (mois ? '' : ' j') + (dow === 0 || dow === 6 ? ' we' : ''),
+            style: { boxShadow: dc.ring ? `0 0 0 2.5px ${dc.ring}, 0 0 12px ${dc.ring}` : 'none' },
+            gref: (el) => {
+              const old = bulles.current[i]; if (old) DROPS.delete(old);
+              bulles.current[i] = el; if (el) DROPS.set(el, cibleDe(i));
+            } },
+          lb,
+          sub ? h('small', { className: 'sub' }, sub) : null,
+          dc.today ? h('i', { className: 'dot' }) : null,
+          dc.cnt ? h('b', { className: 'cnt' }, dc.cnt) : null);
+      }),
+      avatars.map((a, k) => h('span', { key: a.key, className: 'av', style: { borderColor: a.col, color: a.col },
+        ref: (el) => (avEls.current[k] = el) }, a.ini))
+    ),
+    h('div', {
+      ref: zone, className: 'stage', tabIndex: 0, role: 'slider',
+      'aria-label': mois ? 'Mois' : 'Jour', 'aria-valuemin': 1, 'aria-valuemax': n, 'aria-valuenow': sel + 1, 'aria-valuetext': longs[sel],
+      onKeyDown: touche, onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up
+    })
+  );
+}
+
+/* ============================================================
+   9. NOTES : écrire (ou modifier), puis glisser sur un jour ou un mois
+   ============================================================ */
+const DROPS = new Map();
+function cibleSous(x, y) {
+  for (const [el] of DROPS) {
+    if (!el.isConnected || el.style.display === 'none') continue;
+    const b = el.getBoundingClientRect(), r = b.width / 2;
+    if (r > 4 && Math.hypot(x - b.left - r, y - b.top - b.height / 2) <= r * 1.2) return el;
+  }
+  return null;
+}
+const nomCible = (c) => c.d ? `${c.d} ${MOIS[c.m].toLowerCase()} ${c.y}` : `${MOIS[c.m]} ${c.y}`;
+
+function Ecrire({ lens, fermer, annoncer, note }) {
+  const lensN = note ? (note.lens || 'agenda') : lens;   // une note modifiée garde sa lentille
+  const types = TYPES[lensN] || TYPES.agenda;
+  const [txt, setTxt] = useState(note ? note.texte : '');
+  const [type, setType] = useState(note ? note.type : types[0][0]);
+  const [heure, setHeure] = useState(note ? note.heure || '' : '');
+  const [drag, setDrag] = useState(false);
+  const [astuce, setAstuce] = useState(() => { try { return !localStorage.getItem('roue-astuce'); } catch (e) { return true; } });
+  const ghost = useRef(null), sur = useRef(null), zone = useRef(null);
+  const pret = txt.trim().length > 0;
+  useEffect(() => { if (zone.current) zone.current.focus(); G.awake(700); }, []);
+  useEffect(() => { if (!note) setType(types[0][0]); }, [lens]);
+
+  // Enregistre sur la cible : création, ou modification / déplacement si on édite
+  const placer = async (c, msg) => {
+    if (!pret || !c) return;
+    const champs = { texte: txt.trim().slice(0, 280), type, heure, y: c.y, m: c.m, d: c.d || null };
+    if (note) await noteModifier(note, champs);
+    else await noteAjouter({ ...champs, lens });
+    annoncer(msg || `${nomType(type)} ${note ? 'déplacé' : 'ajouté'}${!note && lens === 'atelier' ? ' pour tout le groupe' : ''} : ${nomCible(c)}`);
+    fermer();
+  };
+  const origine = note ? { y: note.y, m: note.m, d: note.d || null } : null;
+  const bouger = (x, y) => {
+    if (ghost.current) ghost.current.style.transform = `translate(${x - 40}px,${y - 56}px)`;
+    const el = cibleSous(x, y);
+    if (el !== sur.current) {
+      if (sur.current) sur.current.classList.remove('cible');
+      if (el) el.classList.add('cible');
+      sur.current = el;
+    }
+  };
+  const down = (e) => {
+    if (!pret) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (astuce) { setAstuce(false); try { localStorage.setItem('roue-astuce', '1'); } catch (err) {} }
+    setDrag({ x: e.clientX, y: e.clientY }); G.awake(600);
+  };
+  const move = (e) => { if (drag) bouger(e.clientX, e.clientY); };
+  const up = () => {
+    if (!drag) return;
+    const el = sur.current;
+    if (el) el.classList.remove('cible');
+    sur.current = null; setDrag(false); G.awake(600);
+    if (el) placer(DROPS.get(el));
+  };
+  const cible = G.cible;
+  const bouton = (props, txtB) => h('button', { className: 'lien', disabled: !pret, style: { color: pret ? 'var(--acc)' : '' }, ...props }, txtB);
+  return h(React.Fragment, null,
+    h(Glass, { r: 28, z: 6, className: 'sheet' + (drag ? ' drag' : ''), role: 'dialog', 'aria-label': note ? 'Modifier la note' : 'Nouvelle note' },
+      h('textarea', { ref: zone, value: txt, maxLength: 280, placeholder: lensN === 'atelier' ? 'Une idée, une tâche, un souvenir…' : 'Écris ta note…', onChange: (e) => setTxt(e.target.value) }),
+      h('div', { className: 'row' },
+        types.map(([id, nom]) => h('button', { key: id, className: 'chip', 'aria-pressed': type === id, onClick: () => setType(id) }, nom)),
+        h('input', { type: 'time', value: heure, 'aria-label': 'Heure (facultatif)', onChange: (e) => setHeure(e.target.value) })),
+      h('div', { className: 'row' },
+        h('div', { className: 'poignee' + (astuce && pret ? ' astuce' : ''), 'aria-disabled': !pret, onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up },
+          h('i', null, '⋮⋮'), pret ? (note ? 'Glisse-moi pour déplacer' : 'Glisse-moi sur un jour ou un mois') : 'Écris d\'abord ta note')),
+      h('div', { className: 'row', style: { justifyContent: 'space-between' } },
+        h('button', { className: 'lien', onClick: fermer }, 'Annuler'),
+        note ? bouton({ onClick: () => placer(origine, 'Note modifiée') }, 'Enregistrer')
+          : cible ? bouton({ onClick: () => placer(cible) }, 'Placer sur ' + nomCible(cible)) : null)),
+    drag ? h('div', { className: 'ghost', ref: (el) => { ghost.current = el; if (el && drag) bouger(drag.x, drag.y); } },
+      nomType(type) + ' · ' + txt.trim()) : null
+  );
+}
+
+/* ============================================================
+   9 bis. VOIX : parler à la roue pour remplir les lentilles
+   1) la dictée transforme la voix en texte (capacité « dictation »)
+   2) Claude (capacité « sample ») — ou, à défaut, un petit analyseur local —
+      découpe la phrase en éléments : lentille, type, date, heure
+   3) des cartes de confirmation montrent ce qui a été compris :
+      rien n'est rangé tant qu'on n'a pas validé
+   ============================================================ */
+const sansAccent = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const MOIS_SA = MOIS.map(sansAccent);                      // « fevrier », « aout »… pour comparer sans accents
+const JOURS_SA = JOURS.map(sansAccent);                    // « dimanche » … « samedi »
+// Date → « 2026-12-04 »
+const iso = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+const LIB = { debut_regles: 'Début des règles' };          // types spéciaux qui ne sont pas des notes
+const libType = (t) => LIB[t] || nomType(t);
+
+// --- Analyseur local (sans IA) : utilisé si Claude n'est pas disponible ---
+// Il reconnaît des mots-clés simples. Moins souple que Claude, mais gratuit et instantané.
+function analyseLocale(phrase) {
+  const p = sansAccent(phrase);
+  const auj = new Date(); auj.setHours(12, 0, 0, 0);
+  const plus = (n) => { const d = new Date(auj); d.setDate(d.getDate() + n); return d; };
+  let date = null, passe = false, m;
+
+  // 1. La date : mots relatifs d'abord (« après-demain » avant « demain », « avant-hier » avant « hier »)
+  if (/apres[- ]demain/.test(p)) date = plus(2);
+  else if (/avant[- ]hier/.test(p)) { date = plus(-2); passe = true; }
+  else if (/\bdemain\b/.test(p)) date = plus(1);
+  else if (/\bhier\b/.test(p)) { date = plus(-1); passe = true; }
+  else if (/aujourd.?hui|ce (matin|soir|midi)|cet apres-midi/.test(p)) date = plus(0);
+  if (!date && (m = p.match(/dans (\d+) jours?/))) date = plus(+m[1]);
+  // « le 28 », « le 1er », « 28 décembre » (on évite « 14 h » qui est une heure)
+  if (!date && (m = p.match(new RegExp('\\b(?:le )?(\\d{1,2}|1er)(?:er)? (' + MOIS_SA.join('|') + ')\\b')) || p.match(/\ble (\d{1,2}|1er)\b(?!\s?h)/))) {
+    const j = m[1] === '1er' ? 1 : +m[1];
+    const mo = m[2] ? MOIS_SA.indexOf(m[2]) : auj.getMonth();
+    let d = new Date(auj.getFullYear(), mo, j, 12);
+    // Date déjà passée et phrase au futur → c'est le mois ou l'année d'après
+    if (d < auj && !/\b(j'ai|j ai|etait|ete)\b/.test(p)) d = m[2] ? new Date(auj.getFullYear() + 1, mo, j, 12) : new Date(auj.getFullYear(), mo + 1, j, 12);
+    date = d;
+  }
+  // « lundi », « lundi prochain », « lundi dernier »
+  if (!date && (m = p.match(new RegExp('\\b(' + JOURS_SA.join('|') + ')\\b( dernier| prochain)?')))) {
+    const cible = JOURS_SA.indexOf(m[1]);
+    let ecart = (cible - auj.getDay() + 7) % 7;
+    if (m[2] === ' dernier') { ecart = ecart === 0 ? -7 : ecart - 7; passe = true; }
+    else if (ecart === 0) ecart = 7;
+    date = plus(ecart);
+  }
+
+  // 2. L'heure : « 14h », « 14 h 30 », « 9 heures », « midi »
+  let heure = '';
+  if ((m = p.match(/\b(\d{1,2}) ?h(?:eures?)? ?(\d{2})?\b/))) heure = String(Math.min(23, +m[1])).padStart(2, '0') + ':' + (m[2] || '00');
+  else if (/(?<!apres[- ])\bmidi\b/.test(p)) heure = '12:00';   // « midi » mais pas « après-midi »
+
+  // 3. Le type et la lentille, d'après les mots-clés
+  if (/\bj'?ai (mes regles|eu mes regles)|regles ont commence|debut (de mes|des) regles/.test(p))
+    return [{ lens: 'cycle', type: 'debut_regles', texte: 'Début des règles', date: iso(date || plus(0)), heure: '', repete: '' }];
+  let lens = 'agenda', type = 'evt', repete = '';
+  if (/rappel|rappelle|n.?oublie|penser a|pense a/.test(p)) type = 'rappel';
+  else if (/tous les (matins|soirs|jours)|chaque (matin|soir|jour)|rituel|habitude/.test(p)) { lens = 'rituels'; type = 'rituel'; repete = /semaine|lundis|mardis|mercredis|jeudis|vendredis|samedis|dimanches/.test(p) ? 'hebdo' : 'quotidien'; }
+  else if (/gratitude|reconnaissant|merci pour/.test(p)) { lens = 'rituels'; type = 'gratitude'; }
+  else if (/symptome|crampe|migraine|mal (au|a la|aux|de)/.test(p)) { lens = 'cycle'; type = 'symptome'; }
+  else if (/humeur|je me sens|moral/.test(p)) { lens = 'cycle'; type = 'humeur'; }
+  else if (/\bidee\b/.test(p)) { lens = 'atelier'; type = 'idee'; }
+  else if (/\btache\b|a faire pour le projet/.test(p)) { lens = 'atelier'; type = 'tache'; }
+  else if (passe || /\bj'?ai (fait|ete|vu|bosse|passe|mange|termine|envoye|eu)\b/.test(p)) type = 'journal';
+
+  // 4. Le texte : la phrase elle-même, avec une majuscule
+  const t = phrase.trim().replace(/^(rappelle[- ]moi( de| d'| que)?|note( que)?|ajoute)\s*/i, '');
+  return [{ lens, type, texte: (t.charAt(0).toUpperCase() + t.slice(1)).slice(0, 280), date: iso(date || plus(0)), heure, repete }];
+}
+
+// --- Analyse par Claude : comprend les phrases naturelles et plusieurs éléments à la fois ---
+function promptVoix(phrase) {
+  const auj = new Date();
+  return `Tu ranges ce qu'une personne a dit à voix haute dans son calendrier.
+Aujourd'hui : ${JOURS[auj.getDay()]} ${iso(auj)}, ${String(auj.getHours()).padStart(2, '0')}:${String(auj.getMinutes()).padStart(2, '0')}.
+
+Lentilles et types possibles :
+- agenda : "evt" (rendez-vous, événement prévu), "rappel" (chose à ne pas oublier), "journal" (ce qui s'est passé : récit du passé, bilan de la journée)
+- cycle : "symptome", "humeur", "rappel", ou "debut_regles" (seulement si la personne dit que ses règles ont commencé)
+- rituels : "rituel" (habitude, pratique régulière), "gratitude"
+- atelier : "idee", "tache", "souvenir" — ATTENTION, l'atelier est partagé avec un groupe : ne l'utilise que pour des idées ou tâches de projet
+
+Règles :
+- Découpe en autant d'éléments que la personne mentionne de choses distinctes.
+- Résous les dates relatives (hier, demain, lundi prochain, le 28…) en date exacte AAAA-MM-JJ. Sans date : aujourd'hui.
+- "heure" au format HH:MM, ou "" si aucune heure.
+- "texte" : une note courte (120 caractères max), en français, sans répéter la date ni l'heure.
+- "repete" : "quotidien" ou "hebdo" si c'est une habitude, sinon "".
+
+Réponds uniquement par un tableau JSON, par exemple :
+[{"lens":"agenda","type":"rappel","texte":"Appeler le garage","date":"2026-01-15","heure":"09:00","repete":""}]
+
+Ce que la personne a dit : """${phrase.slice(0, 2000)}"""`;
+}
+
+// Nettoie un élément (venant de Claude ou de l'analyseur) : lentille, type, date et heure valides
+function normaliser(x) {
+  const lens = LENSES.some((l) => l.id === x.lens) ? x.lens : 'agenda';
+  const types = (TYPES[lens] || TYPES.agenda).map((t) => t[0]);
+  const type = lens === 'cycle' && x.type === 'debut_regles' ? 'debut_regles' : types.includes(x.type) ? x.type : types[0];
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : iso(new Date());
+  const heure = /^\d{2}:\d{2}$/.test(x.heure || '') ? x.heure : '';
+  const repete = ['quotidien', 'hebdo'].includes(x.repete) ? x.repete : '';
+  return { lens, type, date, heure, repete, texte: String(x.texte || '').trim().slice(0, 280), garder: true };
+}
+
+// Pictogramme micro (SVG simple, couleur du texte)
+const icoMicro = () => h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true },
+  h('rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }), h('path', { d: 'M5 11a7 7 0 0 0 14 0M12 18v3' }));
+
+function Parler({ fermer, annoncer, setLens }) {
+  const voix = useS('voix');
+  const [texte, setTexte] = useState('');               // ce qui a été dit (modifiable au clavier)
+  const [partiel, setPartiel] = useState('');           // la phrase en cours, encore provisoire
+  const [etat, setEtat] = useState('idle');              // état du micro : idle / starting / listening / finishing
+  const [items, setItems] = useState(null);              // éléments compris, à confirmer
+  const [analyse, setAnalyse] = useState(false);         // analyse en cours
+  const [erreur, setErreur] = useState('');
+  const texteRef = useRef('');                           // dernière valeur du texte (pour la fin de dictée)
+  const ctl = useRef(null);                              // pour pouvoir annuler l'analyse
+  texteRef.current = texte;
+
+  // Lance l'analyse : Claude si possible, sinon l'analyseur local
+  const comprendre = async (phrase) => {
+    phrase = (phrase || '').trim();
+    if (!phrase) return;
+    setErreur(''); setAnalyse(true);
+    let liste = null;
+    if (D.sample) {
+      ctl.current = new AbortController();
+      try {
+        // Appli autonome : on envoie seulement la phrase (la consigne est côté serveur, dans la fonction Netlify).
+        // Artefact Claude : on envoie la consigne complète.
+        const r = D.sample.phrase
+          ? await D.sample.phrase(phrase, { signal: ctl.current.signal })
+          : await D.sample.json(promptVoix(phrase), { modelTier: 'quick', signal: ctl.current.signal });
+        if (Array.isArray(r) && r.length) liste = r;
+      } catch (e) {
+        if (e && e.code === 'cancelled') { setAnalyse(false); return; }
+        if (e && ['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled'].includes(e.code)) {
+          D.sample = null; pub('voix', { ...S.voix, sample: false });   // on n'insiste pas : analyse locale désormais
+        } else setErreur('Claude n\'a pas pu analyser, analyse simple utilisée.');
+      }
+    }
+    if (!liste) liste = analyseLocale(phrase);
+    setItems(liste.slice(0, 12).map(normaliser));
+    setAnalyse(false);
+  };
+
+  // Abonnements à la dictée : une seule fois à l'ouverture, désabonnement à la fermeture
+  useEffect(() => {
+    const d = D.dict;
+    if (!d) return;
+    const offs = [
+      d.onPartial(({ text }) => setPartiel(text)),
+      d.onFinal(({ text }) => { setPartiel(''); setTexte((t) => (t ? t + text : text.trimStart())); }),
+      d.onState(({ state, reason }) => {
+        setEtat(state);
+        if (state !== 'idle') return;
+        if (reason === 'not_granted' || reason === 'unavailable') { setErreur('Micro refusé ou indisponible : écris ta phrase.'); D.dict = null; pub('voix', { ...S.voix, dict: false }); }
+        else if (reason === 'rate_limited' || reason === 'upstream_error') setErreur('Le micro a coupé, réessaie dans un instant.');
+        // Fin normale (bouton Arrêter) → on analyse directement ce qui a été dit
+        else if ((reason === 'stopped' || reason === 'viewer_stopped') && texteRef.current.trim()) setTimeout(() => comprendre(texteRef.current), 0);
+      }),
+    ];
+    return () => { offs.forEach((f) => f()); if (d.active()) d.stop().catch(() => {}); if (ctl.current) ctl.current.abort(); };
+  }, [voix.dict]);
+
+  // Bouton micro : start() doit être appelé directement dans le clic (rien d'attendu avant)
+  const micro = () => {
+    const d = D.dict; if (!d) return;
+    if (etat === 'listening' || etat === 'starting') { d.stop().catch(() => {}); return; }
+    setErreur(''); setItems(null);
+    d.start().catch((e) => {
+      if (e.code === 'not_granted' || e.code === 'unavailable') { D.dict = null; pub('voix', { ...S.voix, dict: false }); setErreur('Micro refusé ou indisponible : écris ta phrase.'); }
+      else if (e.code === 'dismissed') setErreur('Autorise le micro pour parler à la roue.');
+      else if (e.code !== 'stopped') setErreur('Le micro n\'a pas démarré, réessaie.');
+    });
+  };
+
+  // Modifier un champ d'une carte
+  const maj = (i, champs) => setItems((l) => l.map((x, k) => {
+    if (k !== i) return x;
+    const n = { ...x, ...champs };
+    if (champs.lens) n.type = TYPES[champs.lens][0][0];   // nouvelle lentille → premier type de celle-ci
+    return n;
+  }));
+
+  // Ranger : chaque carte gardée devient une note (ou règle la date du cycle)
+  const ranger = async () => {
+    const ok = items.filter((x) => x.garder && (x.texte || x.type === 'debut_regles'));
+    for (const x of ok) {
+      const [y, m, d] = x.date.split('-').map(Number);
+      if (x.type === 'debut_regles') await cycleSauver({ ...(S.cycle || {}), debut: x.date });
+      else await noteAjouter({ lens: x.lens, type: x.type, texte: x.texte, heure: x.heure, y, m: m - 1, d, ...(x.repete ? { repete: x.repete } : {}) });
+    }
+    if (ok.length) setLens(ok[0].lens);                    // on montre la lentille du premier élément
+    annoncer(ok.length ? `${ok.length} élément${ok.length > 1 ? 's' : ''} rangé${ok.length > 1 ? 's' : ''} sur la roue` : 'Rien à ranger');
+    fermer();
+  };
+
+  const ecoute = etat === 'listening' || etat === 'starting' || etat === 'finishing';
+  const libMicro = etat === 'starting' ? 'Ouverture du micro…' : etat === 'listening' ? 'Arrêter' : etat === 'finishing' ? 'Je termine…' : 'Parler';
+  const couleur = (lens) => lensDe(lens).acc;
+
+  return h(Glass, { r: 28, z: 6, className: 'sheet parler', role: 'dialog', 'aria-label': 'Parler à la roue' },
+    h('h3', null, items ? 'Voilà ce que j\'ai compris' : 'Parle à ta roue'),
+    !items ? h(React.Fragment, null,
+      h('p', { className: 'aide' }, voix.dict
+        ? 'Ex. : « Demain 14 h rendez-vous à la banque », « Hier j\'ai bossé sur Puru », « Tous les matins, 10 minutes d\'étirements ».'
+        : 'Ton navigateur ne propose pas la dictée (elle marche dans Chrome, Edge ou sur Android). Écris ta phrase, elle sera rangée pareil.'),
+      voix.dict ? h('button', { className: 'micb' + (etat === 'listening' ? ' on' : ''), onClick: micro, disabled: etat === 'finishing', 'aria-pressed': ecoute }, icoMicro(), libMicro) : null,
+      h('textarea', { value: texte, placeholder: voix.dict ? 'Ce que tu dis s\'écrit ici (modifiable)…' : 'Écris ce que tu veux ranger…', maxLength: 2000, onChange: (e) => setTexte(e.target.value) }),
+      partiel ? h('p', { className: 'partiel' }, partiel) : null,
+      erreur ? h('p', { className: 'erreur', role: 'status' }, erreur) : null,
+      h('div', { className: 'row', style: { justifyContent: 'space-between' } },
+        h('button', { className: 'lien', onClick: fermer }, 'Fermer'),
+        h('button', { className: 'btnp', disabled: !texte.trim() || analyse || ecoute, onClick: () => comprendre(texte) },
+          analyse ? (voix.sample ? 'Claude réfléchit…' : 'Analyse…') : 'Ranger sur la roue')))
+    : h(React.Fragment, null,
+      erreur ? h('p', { className: 'erreur', role: 'status' }, erreur) : null,
+      items.map((x, i) => h('div', { key: i, className: 'carte' + (x.garder ? '' : ' off'), style: { '--c': couleur(x.lens) } },
+        h('div', { className: 'tete' },
+          h('b', null, lensDe(x.lens).nom + ' · ' + libType(x.type) + (x.repete ? ' · ' + x.repete : '') + (x.lens === 'atelier' ? ' · visible par le groupe' : '')),
+          h('button', { 'aria-label': x.garder ? 'Ne pas ranger cet élément' : 'Ranger cet élément', onClick: () => maj(i, { garder: !x.garder }) }, x.garder ? '×' : '↺')),
+        x.type !== 'debut_regles' ? h('input', { type: 'text', value: x.texte, maxLength: 280, 'aria-label': 'Texte', onChange: (e) => maj(i, { texte: e.target.value }) }) : null,
+        h('div', { className: 'row' },
+          h('select', { value: x.lens, 'aria-label': 'Lentille', onChange: (e) => maj(i, { lens: e.target.value }) }, LENSES.map((l) => h('option', { key: l.id, value: l.id }, l.nom))),
+          h('select', { value: x.type, 'aria-label': 'Type', onChange: (e) => maj(i, { type: e.target.value }) },
+            (TYPES[x.lens] || []).concat(x.lens === 'cycle' ? [['debut_regles', 'Début des règles']] : []).map(([id, nom]) => h('option', { key: id, value: id }, nom))),
+          h('input', { type: 'date', value: x.date, 'aria-label': 'Date', onChange: (e) => e.target.value && maj(i, { date: e.target.value }) }),
+          x.type !== 'debut_regles' ? h('input', { type: 'time', value: x.heure, 'aria-label': 'Heure (facultatif)', onChange: (e) => maj(i, { heure: e.target.value }) }) : null),
+        x.repete ? h('small', null, 'Habitude notée à cette date (la répétition automatique viendra plus tard).') : null)),
+      h('div', { className: 'row', style: { justifyContent: 'space-between' } },
+        h('button', { className: 'lien', onClick: () => { setItems(null); setErreur(''); } }, '‹ Redire'),
+        h('button', { className: 'btnp', onClick: ranger, disabled: !items.some((x) => x.garder) },
+          'Ranger ' + items.filter((x) => x.garder).length))));
+}
+
+/* ============================================================
+   10. ARBRE (Rituels, Atelier) : il grandit avec les contributions
+   ============================================================ */
+const ARBRES = new Map();
+function arbre(nb, seed, cols) {
+  const cle = nb + '-' + seed + cols.join();
+  if (ARBRES.has(cle)) return ARBRES.get(cle);
+  let s = seed * 9301 + 49297;
+  const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  const prof = Math.min(7, 2 + Math.floor(Math.log2(nb + 1) * 1.4));
+  const traits = [], feuilles = [];
+  const br = (x, y, L, a, d, w) => {
+    const x2 = x + L * Math.cos(a), y2 = y + L * Math.sin(a);
+    traits.push(h('line', { key: traits.length, x1: x.toFixed(1), y1: y.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), stroke: '#e9dfc8', strokeWidth: w.toFixed(2), strokeLinecap: 'round' }));
+    if (d === 0) { if (feuilles.length < nb + 6) feuilles.push(h('circle', { key: 'f' + feuilles.length, cx: x2.toFixed(1), cy: y2.toFixed(1), r: (2 + rnd() * 2.2).toFixed(1), fill: cols[Math.floor(rnd() * cols.length)], opacity: 0.9 })); return; }
+    const k = rnd() < 0.7 ? 2 : 3;
+    for (let i = 0; i < k; i++) br(x2, y2, L * (0.68 + rnd() * 0.12), a + (i % 2 ? 1 : -1) * (0.25 + rnd() * 0.35), d - 1, Math.max(0.5, w * 0.68));
+  };
+  br(0, 0, 10 + prof * 2.4, -Math.PI / 2, prof, 1.2 + prof * 0.45);
+  const svg = h('svg', { className: 'tree', viewBox: '-45 -64 90 66', 'aria-hidden': true }, traits, feuilles);
+  ARBRES.set(cle, svg);
+  return svg;
+}
+
+/* ============================================================
+   11. BARRE DE LENTILLES et lignes de réglage
+   ============================================================ */
+function LensNav({ lens, setLens }) {
+  const i = Math.max(0, LENSES.findIndex((l) => l.id === lens));
+  return h(Glass, { r: 22, z: 3, className: 'lnav', role: 'tablist', 'aria-label': 'Lentilles' },
+    h(Glass, { r: 18, z: 4, className: 'lthumb', style: { transform: `translateX(${i * 100}%)` } }),
+    LENSES.map((l) => h('button', { key: l.id, role: 'tab', 'aria-selected': l.id === lens, onClick: () => setLens(l.id) }, l.nom)));
+}
+function LigneCycle() {
+  const c = useS('cycle') || {};
+  const L = c.duree || 28;
+  return h(Glass, { r: 20, z: 3, className: 'l3' },
+    h('span', null, 'Dernières règles'),
+    h('input', { type: 'date', value: c.debut || '', 'aria-label': 'Date des dernières règles', onChange: (e) => cycleSauver({ ...c, debut: e.target.value }) }),
+    h('button', { className: 'mini', 'aria-label': 'Cycle plus court', onClick: () => cycleSauver({ ...c, duree: Math.max(21, L - 1) }) }, '−'),
+    h('span', null, `Cycle ${L} j`),
+    h('button', { className: 'mini', 'aria-label': 'Cycle plus long', onClick: () => cycleSauver({ ...c, duree: Math.min(40, L + 1) }) }, '+'));
+}
+function LigneAtelier() {
+  const pairs = useS('pairs'), noms = useS('noms');
+  return h(Glass, { r: 20, z: 3, className: 'l3' },
+    pairs.length
+      ? [h('span', { key: 't' }, `${pairs.length + 1} en direct`),
+         ...pairs.slice(0, 6).map((p) => { const id = p.by || (p.presence && p.presence.id) || p.peer; const c = couleurDe(id);
+           return h('span', { key: p.peer, className: 'av', style: { borderColor: c, color: c } }, initiales(noms[id])); })]
+      : h('span', null, D.room ? 'Seul·e ici pour l\'instant · partagez l\'artefact pour inviter' : 'Partage de groupe : à venir (Supabase)'));
+}
+
+/* ============================================================
+   12. APPLICATION : lentille, vue, roue des mois ↔ roue d'un mois
+   ============================================================ */
+function App() {
+  const auj = new Date();
+  const [year, setYear] = useState(auj.getFullYear());
+  const [sel, setSel] = useState(auj.getMonth());
+  const [jour, setJour] = useState(auj.getDate() - 1);
+  const [open, setOpen] = useState(null);
+  const [vue, setVue] = useState('roue');
+  const [lens, setLensS] = useState('agenda');
+  const [ecrire, setEcrire] = useState(false);       // false, true (nouvelle note) ou la note à modifier
+  const [parler, setParler] = useState(false);       // feuille « Parler » ouverte ou non
+  const [toast, setToast] = useState(null);
+  const [viser, setViser] = useState(null);          // demande « aller à aujourd'hui » pour la roue des mois
+  const [tout, setTout] = useState(false);           // afficher toutes les notes du jour
+  const notes = useS('notes'), partage = useS('partage'), cycle = useS('cycle'), pairs = useS('pairs'), noms = useS('noms');
+  const ctlM = useRef({}), ctlJ = useRef({});
+
+  const setLens = (id) => {
+    if (id === lens) return;
+    const de = JSON.parse(JSON.stringify(G.U)), vers = lensDe(id);
+    if (G.stopLens) G.stopLens();
+    G.stopLens = tween(0, 1, 700, (v) => { G.U = mixU(de, vers.u, v); G.awake(60); }, null, easeIO);
+    document.documentElement.style.setProperty('--acc', vers.acc);
+    document.body.style.backgroundColor = vers.page;
+    setLensS(id); G.awake(900);
+  };
+  const annoncer = (txt, action) => setToast({ txt, action, k: Date.now() });
+  useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), toast.action ? 5000 : 2400); return () => clearTimeout(id); }, [toast]);
+  useEffect(() => { presence(open ? { lens, vue: 'jour', y: year, m: open.m, d: jour + 1 } : { lens, vue: 'mois', y: year, m: sel }); }, [lens, year, sel, open, jour]);
+  useEffect(() => { setTout(false); }, [jour, open, lens]);
+
+  const lesNotes = useMemo(() => lens === 'atelier' ? partage.concat(notes.filter((x) => x.lens === 'atelier'))
+    : notes.filter((x) => (x.lens || 'agenda') === lens), [lens, notes, partage]);
+
+  const avatarsPour = (mode, m) => {
+    if (lens !== 'atelier') return [];
+    const l = [];
+    pairs.forEach((p) => {
+      const pr = p.presence || {};
+      if (pr.y !== year) return;
+      let idx = null;
+      if (mode === 'mois' && typeof pr.m === 'number') idx = pr.m;
+      if (mode === 'jour' && pr.vue === 'jour' && pr.m === m && pr.d) idx = pr.d - 1;
+      if (idx === null) return;
+      const id = p.by || pr.id || p.peer;
+      l.push({ key: p.peer, idx, ini: initiales(noms[id]), col: couleurDe(id) });
+    });
+    l.forEach((a) => { const meme = l.filter((b) => b.idx === a.idx); a.rang = meme.indexOf(a); a.nb = meme.length; });
+    return l;
+  };
+
+  const decosMois = useMemo(() => COURT.map((_, i) => {
+    const dc = { today: year === auj.getFullYear() && i === auj.getMonth() };
+    const nb = lesNotes.filter((x) => x.y === year && x.m === i).length;
+    if (nb) dc.cnt = nb;
+    if (lens === 'cycle') {
+      const ph = phaseDe(year, i, 1, cycle);
+      if (ph) {
+        let deb = null;
+        for (let d = 1; d <= nbJours(year, i); d++) { const q = phaseDe(year, i, d, cycle); if (q.k === 0) { deb = d; break; } }
+        dc.sub = deb ? 'règles ~' + deb : null; dc.tick = PHASES[0].col;
+      }
+    } else if (lens === 'rituels') {
+      const s = SAISONS[i];
+      let pl = null;
+      for (let d = 1; d <= nbJours(year, i); d++) if (luneDuJour(year, i, d) === 'pleine') { pl = d; break; }
+      if (s) { dc.sub = s[1].slice(0, 4) + '. ' + s[0]; dc.ring = '#f4b860'; dc.tick = '#f4b860'; }
+      else if (pl) dc.sub = 'lune ' + pl;
+    } else if (lens === 'atelier') {
+      if (pairs.some((p) => p.presence && p.presence.y === year && p.presence.m === i)) dc.ring = '#ffb86b';
+    }
+    return dc;
+  }), [lens, year, lesNotes, cycle, pairs]);
+
+  const decosJours = (m) => Array.from({ length: nbJours(year, m) }, (_, i) => {
+    const d = i + 1, dc = { today: year === auj.getFullYear() && m === auj.getMonth() && d === auj.getDate() };
+    const nb = lesNotes.filter((x) => x.y === year && x.m === m && x.d === d).length;
+    if (nb) dc.cnt = nb;
+    if (lens === 'cycle') {
+      const ph = phaseDe(year, m, d, cycle);
+      if (ph) { dc.ring = PHASES[ph.ph].col; dc.tick = PHASES[ph.ph].col; if (ph.k === 0) dc.sub = 'J1'; }
+    } else if (lens === 'rituels') {
+      const lu = luneDuJour(year, m, d), s = SAISONS[m], dim = new Date(year, m, d).getDay() === 0;
+      if (lu === 'pleine') { dc.ring = '#f4b860'; dc.tick = '#f4b860'; dc.sub = 'pleine'; }
+      else if (lu === 'nouvelle') { dc.ring = 'rgba(255,255,255,.5)'; dc.sub = 'nouv.'; }
+      if (s && s[0] === d) { dc.ring = '#f4b860'; dc.tick = '#f4b860'; dc.sub = s[1].slice(0, 4) + '.'; }
+      else if (dim && !lu) { dc.ring = '#7bd389'; dc.tick = '#7bd389'; }
+    } else if (lens === 'atelier') {
+      if (pairs.some((p) => p.presence && p.presence.y === year && p.presence.m === m && p.presence.d === d)) dc.ring = '#ffb86b';
+    }
+    return dc;
+  });
+
+  const hubMois = (i) => {
+    if (lens === 'cycle') {
+      const ph = phaseDe(auj.getFullYear(), auj.getMonth(), auj.getDate(), cycle);
+      let deb = null;
+      if (ph) for (let d = 1; d <= nbJours(year, i); d++) if (phaseDe(year, i, d, cycle).k === 0) { deb = d; break; }
+      return ph ? [h('span', { key: 1 }, MOIS[i]), h('b', { key: 2 }, deb ? `Règles ~${deb}` : '—'), h('em', { key: 3 }, `Aujourd'hui : ${PHASES[ph.ph].nom}`)]
+        : [h('b', { key: 1 }, 'Cycle'), h('small', { key: 2 }, 'Indique la date de tes dernières règles ci-dessus')];
+    }
+    if (lens === 'rituels' || lens === 'atelier') {
+      const nb = lesNotes.filter((x) => x.y === year).length;
+      const info = lens === 'rituels'
+        ? (SAISONS[i] ? `${SAISONS[i][1]} ≈ ${SAISONS[i][0]}` : 'Pleine lune le ' + (Array.from({ length: nbJours(year, i) }, (_, d) => d + 1).find((d) => luneDuJour(year, i, d) === 'pleine') || '—'))
+        : `${nb} contribution${nb > 1 ? 's' : ''} · ${pairs.length + 1} en direct`;
+      return [arbre(nb, lens === 'rituels' ? 7 : 11, lens === 'rituels' ? ['#7bd389', '#a7e08f', '#f4b860'] : ['#9fe1ff', '#ffb86b', '#ffd9a8']),
+        h('b', { key: 2 }, MOIS[i]), h('small', { key: 3 }, info)];
+    }
+    return [h('b', { key: 1 }, MOIS[i]), h('span', { key: 2 }, year), h('small', { key: 3 }, 'Touchez pour ouvrir')];
+  };
+  const hubJour = (m) => (i) => {
+    const d = i + 1, js = JOURS[new Date(year, m, d).getDay()];
+    if (lens === 'cycle') {
+      const ph = phaseDe(year, m, d, cycle);
+      return ph ? [h('span', { key: 1 }, `${js} ${d}`), h('b', { key: 2, className: 'big' }, 'J' + (ph.k + 1)), h('em', { key: 3, style: { color: PHASES[ph.ph].col } }, PHASES[ph.ph].nom)]
+        : [h('span', { key: 1 }, js), h('b', { key: 2, className: 'big' }, d), h('small', { key: 3 }, 'Réglez votre cycle')];
+    }
+    if (lens === 'rituels') {
+      const lu = luneDuJour(year, m, d), s = SAISONS[m];
+      const info = s && s[0] === d ? s[1] : lu === 'pleine' ? 'Pleine lune' : lu === 'nouvelle' ? 'Nouvelle lune' : new Date(year, m, d).getDay() === 0 ? 'Repas partagé' : 'Jour ' + Math.round(ageLune(year, m, d)) + ' de la lune';
+      return [h('span', { key: 1 }, js), h('b', { key: 2, className: 'big' }, d), h('em', { key: 3 }, info)];
+    }
+    if (lens === 'atelier') {
+      const nb = lesNotes.filter((x) => x.y === year && x.m === m && x.d === d).length;
+      return [h('span', { key: 1 }, js), h('b', { key: 2, className: 'big' }, d), h('em', { key: 3 }, `${nb} contribution${nb > 1 ? 's' : ''}`)];
+    }
+    return [h('span', { key: 1 }, MOIS[m]), h('b', { key: 2, className: 'big' }, d), h('small', { key: 3 }, js)];
+  };
+
+  // Bouton « aujourd'hui » : roue des mois → tourne vers le mois actuel (et change d'année si besoin) ;
+  // roue d'un mois → tourne vers le jour actuel, ou ouvre le mois actuel
+  const allerAuj = () => {
+    const ty = auj.getFullYear(), tm = auj.getMonth(), td = auj.getDate() - 1;
+    if (open) {
+      if (open.m === tm && year === ty && ctlJ.current.amener) return ctlJ.current.amener(td);
+      setYear(ty); setSel(tm); setJour(td); setOpen({ m: tm, de: null });
+    } else { setYear(ty); setViser({ m: tm, k: Date.now() }); }
+  };
+  // Supprimer avec « Annuler » pendant 5 secondes
+  const supprimer = (x) => { noteSuppr(x); annoncer('Note supprimée', { label: 'Annuler', faire: () => noteRestaurer(x) }); };
+
+  const changerMois = (dlt) => {
+    let m = open.m + dlt, y = year;
+    if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; }
+    setYear(y); setSel(m); setJour(0); setOpen({ m, de: null });
+  };
+  const btnVue = h(Glass, { key: 'vue', as: 'button', r: 20, z: 3, className: 'vue', 'aria-pressed': vue === 'pov', onClick: () => setVue(vue === 'pov' ? 'roue' : 'pov') }, vue === 'pov' ? 'Roue' : 'POV');
+  const l1 = open
+    ? h('div', { className: 'l1' },
+        h(Glass, { as: 'button', r: 20, z: 3, className: 'back', onClick: () => (ctlJ.current.sortir ? ctlJ.current.sortir(() => setOpen(null)) : setOpen(null)) }, h('span', { style: { fontSize: 22 } }, '‹'), year),
+        h('h2', null, MOIS[open.m]),
+        btnVue,
+        h('button', { className: 'ib', 'aria-label': 'Mois précédent', onClick: () => changerMois(-1) }, '‹'),
+        h('button', { className: 'ib', 'aria-label': 'Mois suivant', onClick: () => changerMois(1) }, '›'))
+    : h('div', { className: 'l1' },
+        h('h1', null, year),
+        btnVue,
+        h('button', { className: 'ib', 'aria-label': 'Année précédente', onClick: () => setYear(year - 1) }, '‹'),
+        h('button', { className: 'ib', 'aria-label': 'Année suivante', onClick: () => setYear(year + 1) }, '›'));
+  const notesMois = open ? lesNotes.filter((x) => x.y === year && x.m === open.m && !x.d) : [];
+
+  const entete = h('header', { className: 'hdr' },
+    l1,
+    h(LensNav, { lens, setLens }),
+    lens === 'cycle' ? h(LigneCycle) : lens === 'atelier' ? h(LigneAtelier) : null,
+    notesMois.length ? h('div', { className: 'chips' }, notesMois.slice(0, 4).map((x) => h('span', { key: x.id }, nomType(x.type) + ' · ' + x.texte))) : null);
+
+  let ecran;
+  if (!open) {
+    ecran = [
+      h(Anneau, { key: 'mois', n: 12, labels: COURT, longs: MOIS, sousTitre: String(year), init: sel, ctl: ctlM, vue, annee: year, viser,
+        onSel: setSel, onOpen: (i, de) => { setSel(i); setJour(year === auj.getFullYear() && i === auj.getMonth() ? auj.getDate() - 1 : 0); setOpen({ m: i, de }); },
+        hub: hubMois, decos: decosMois, avatars: avatarsPour('mois'), cibleDe: (i) => ({ y: year, m: i, d: null }) }),
+      h(Glass, { key: 'pill', r: 30, z: 0, className: 'pill' },
+        h('button', { className: 'ib', 'aria-label': 'Mois précédent', onClick: () => ctlM.current.tourner(-1) }, '‹'),
+        h('p', null, vue === 'pov' ? 'Glissez' : 'Tournez la roue'),
+        h('button', { className: 'ib', 'aria-label': 'Mois suivant', onClick: () => ctlM.current.tourner(1) }, '›')),
+    ];
+  } else {
+    const m = open.m, n = nbJours(year, m), d = Math.min(jour, n - 1) + 1;
+    const duJour = lesNotes.filter((x) => x.y === year && x.m === m && x.d === d).sort((a, b) => (a.heure || '99').localeCompare(b.heure || '99'));
+    const visibles = tout ? duJour : duJour.slice(0, 3);
+    ecran = [
+      h(Anneau, { key: year + '-' + m, n, labels: Array.from({ length: n }, (_, i) => i + 1), longs: Array.from({ length: n }, (_, i) => `${JOURS[new Date(year, m, i + 1).getDay()]} ${i + 1}`),
+        jsem: Array.from({ length: n }, (_, i) => new Date(year, m, i + 1).getDay()),
+        sousTitre: `${MOIS[m]} ${year}`, init: Math.min(jour, n - 1), de: open.de, ctl: ctlJ, vue, onSel: setJour, onOpen: null,
+        hub: hubJour(m), decos: decosJours(m), avatars: avatarsPour('jour', m), cibleDe: (i) => ({ y: year, m, d: i + 1 }) }),
+      h('div', { key: 'info', className: 'jinfo' },
+        h('b', null, `${JOURS[new Date(year, m, d).getDay()]} ${d} ${MOIS[m].toLowerCase()} ${year}`),
+        duJour.length
+          ? h('ul', { className: 'notes' + (tout ? ' tout' : '') },
+              visibles.map((x) => {
+                const mienne = !x.by || x.by === D.uid;     // on ne modifie / supprime que ses propres notes
+                return h('li', { key: x.id },
+                  h('em', null, nomType(x.type)),
+                  x.heure ? h('em', null, x.heure) : null,
+                  x.by ? h('em', { style: { color: couleurDe(x.by) } }, initiales(noms[x.by])) : null,
+                  mienne ? h('button', { className: 'txt', 'aria-label': 'Modifier : ' + x.texte, onClick: () => setEcrire(x) }, x.texte) : h('span', null, x.texte),
+                  mienne ? h('button', { 'aria-label': 'Supprimer la note', onClick: () => supprimer(x) }, '×') : null);
+              }),
+              duJour.length > 3 ? h('li', { key: 'plus', className: 'lplus' },
+                h('button', { className: 'plus', onClick: () => setTout(!tout) }, tout ? 'Moins' : `+${duJour.length - 3} autres`)) : null)
+          : h('span', null, 'Rien ici : touchez + pour ajouter.')),
+    ];
+  }
+
+  return h(React.Fragment, null,
+    entete,
+    ...ecran,
+    !ecrire && !parler ? h(Glass, { key: 'fabg', as: 'button', r: 999, z: 5, className: 'fabg', 'aria-label': 'Aujourd\'hui', onClick: allerAuj },
+      h('b', null, auj.getDate()), h('small', null, 'Auj.')) : null,
+    !ecrire && !parler ? h(Glass, { key: 'fab', as: 'button', r: 999, z: 5, className: 'fab', 'aria-label': 'Nouvelle note', onClick: () => setEcrire(true) }, '+') : null,
+    // Bouton micro : ouvre la feuille « Parler » (au-dessus du +)
+    !ecrire && !parler ? h(Glass, { key: 'fabm', as: 'button', r: 999, z: 5, className: 'fabm', 'aria-label': 'Parler à la roue', onClick: () => setParler(true) }, icoMicro()) : null,
+    parler ? h(Parler, { key: 'parler', fermer: () => setParler(false), annoncer, setLens }) : null,
+    ecrire ? h(Ecrire, { key: 'ecr' + (ecrire.id || ''), lens, note: ecrire === true ? null : ecrire, fermer: () => setEcrire(false), annoncer }) : null,
+    toast ? h('div', { key: toast.k, className: 'toast' + (toast.action ? ' act' : ''), role: 'status' },
+      toast.txt,
+      toast.action ? h('button', { onClick: () => { toast.action.faire(); setToast(null); } }, toast.action.label) : null) : null);
+}
+
+/* ============================================================
+   13. SHADER LIQUID GLASS HOLOGRAPHIQUE
+   - fond et teinte pilotés par la lentille, dispersion « prisme » de la lentille
+   - poussière de lumière sur 3 profondeurs (parallaxe)
+   - liseré irisé (film mince) teinté par la lentille, qui suit l'inclinaison
+   - dispersion qui augmente avec la vitesse de rotation
+   - lignes de balayage holographiques très discrètes dans le verre
+   - optimisations : test de boîte avant tout calcul, flou à 5 échantillons
+   ============================================================ */
+const FRAG = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform vec2 res;
+uniform float sc;
+uniform vec4 rects[${MAX}];
+uniform float radii[${MAX}];
+uniform float count;
+uniform vec3 bgA, bgB, tint, teinte;
+uniform float prism, time, vit;
+uniform vec2 tilt;
+
+float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+
+// Fond : dégradé radial aux couleurs de la lentille, très légèrement teinté au centre
+vec3 fond(vec2 uv){
+  vec2 q=(uv-0.5)*res/max(res.x,res.y);
+  float d=clamp(length(q)*1.6,0.0,1.0);
+  return mix(bgA, bgB, smoothstep(0.0,1.0,d))+teinte*0.03*(1.0-d);
+}
+// Poussière de lumière : 3 couches, la plus proche bouge le plus
+vec3 poussiere(vec2 px){
+  vec3 acc=vec3(0.0);
+  for(int l=0;l<3;l++){
+    float fl=float(l);
+    float cel=(46.0+fl*30.0)*sc;
+    vec2 dec=vec2(tilt.x,-tilt.y)*(2.0+fl*2.0)*sc;
+    vec2 q=(px-dec)/cel+vec2(0.0,time*(0.012+fl*0.008));
+    vec2 id=floor(q), f=fract(q)-0.5;
+    float hh=hash(id+fl*17.0);
+    if(hh<0.86) continue;
+    vec2 o=vec2(hash(id+3.1),hash(id+7.7))-0.5;
+    float d=length(f-o*0.7)*cel/sc;
+    float r=0.5+fl*0.45;
+    float tw=0.55+0.45*sin(time*(0.8+hh*2.5)+hh*40.0);
+    acc+=mix(vec3(0.75,0.9,1.0),teinte,0.45)*smoothstep(r+1.4,r*0.2,d)*tw*(0.22+fl*0.2);
+  }
+  return acc;
+}
+// Scène 3D sur le fond, formule additive : la lueur de l'anneau (GlowLayer) reste visible
+vec3 scn(vec2 uv){ vec4 c=texture2D(textureSampler,uv); return fond(uv)*(1.0-clamp(c.a,0.0,1.0))+c.rgb; }
+float sdRR(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r; }
+vec3 samp(vec2 uv, vec2 dir){
+  vec2 o=dir*(3.0*prism+vit*14.0)*sc/res;
+  return vec3(scn(uv+o).r, scn(uv).g, scn(uv-o).b);
+}
+
+void main(){
+  vec2 px=vUV*res;
+  vec3 col=scn(vUV)+poussiere(px);
+  for(int i=0;i<${MAX};i++){
+    if(float(i)>=count) break;
+    vec4 R=rects[i]*sc;
+    vec2 b=R.zw*0.5;
+    vec2 c=vec2(R.x+b.x, res.y-(R.y+b.y));
+    vec2 p=px-c;
+    if(abs(p.x)>b.x+40.0*sc || abs(p.y+6.0*sc)>b.y+44.0*sc) continue;
+    float r=min(radii[i]*sc, min(b.x,b.y));
+    float d=sdRR(p,b,r);
+    if(d>0.0){
+      float ds=sdRR(p+vec2(0.0,6.0*sc),b,r);
+      col*=1.0-0.28*exp(-max(ds,0.0)/(12.0*sc));
+      continue;
+    }
+    vec2 g=vec2(sdRR(p+vec2(1.0,0.0),b,r)-sdRR(p-vec2(1.0,0.0),b,r), sdRR(p+vec2(0.0,1.0),b,r)-sdRR(p-vec2(0.0,1.0),b,r));
+    vec2 n=g/max(length(g),1e-4);
+    float bez=min(22.0*sc, min(b.x,b.y));
+    float t=clamp(1.0+d/bez,0.0,1.0);
+    float prof=1.0-sqrt(max(1.0-t*t,0.0));
+    vec2 off=-n*prof*bez*0.95 - p*0.04;
+    vec2 uv=(px+off)/res;
+    vec2 dir=n*(0.3+prof);
+    vec3 acc=samp(uv,dir);
+    for(int k=0;k<4;k++){
+      float a=float(k)*1.5707963+0.7853982;
+      acc+=samp(uv+vec2(cos(a),sin(a))*2.4*sc/res,dir);
+    }
+    acc/=5.0;
+    acc+=poussiere(px+off)*0.6;                       // poussière vue à travers le verre, réfractée
+    acc=mix(acc,tint,0.08)+prof*0.06;
+    acc*=0.975+0.025*sin(px.y*1.6/sc+time*2.0);       // lignes de balayage holographiques
+    // Irisation : dépend de l'angle du bord, de la position, de l'inclinaison et du temps
+    float fi=dot(n,vec2(0.6,0.8))*0.35+(px.x+px.y)/(res.x+res.y)*0.6+dot(tilt,vec2(0.25,0.18))+time*0.03;
+    vec3 irid=mix(0.5+0.5*cos(6.2832*(fi+vec3(0.0,0.33,0.67))),teinte,0.35);
+    float bande=smoothstep(12.0*sc,0.0,-d);
+    float rim=smoothstep(1.8*sc,0.0,-d);
+    vec2 L=normalize(vec2(-0.5,0.85));
+    acc+=irid*bande*0.2+irid*rim*0.3+rim*(0.12+0.45*pow(abs(dot(n,L)),2.0));
+    col=mix(col,acc,clamp(-d+0.5,0.0,1.0));
+  }
+  float nz=fract(sin(dot(px,vec2(12.9898,78.233)))*43758.5453);
+  col+=(nz-0.5)/255.0;
+  gl_FragColor=vec4(col,1.0);
+}`;
+
+/* ============================================================
+   14. SCÈNE BABYLON : anneau lumineux, points colorés par la lentille, parallaxe,
+   rendu à la demande sans clignotement
+   ============================================================ */
+function initScene() {
+  const canvas = document.getElementById('scene');
+  const engine = new BABYLON.Engine(canvas, true, { stencil: false, powerPreference: 'high-performance' }, false);
+  const dpr = devicePixelRatio || 1;
+  let echelle = Math.min(dpr, 2);                     // ×2 max : différence invisible, gros gain de fluidité
+  engine.setHardwareScalingLevel(1 / echelle);
+  const scene = new BABYLON.Scene(engine);
+  scene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
+  scene.skipPointerMovePicking = true;
+  scene.autoClear = true;
+
+  const cam = new BABYLON.FreeCamera('cam', new BABYLON.Vector3(0, 0, -14), scene);
+  cam.setTarget(BABYLON.Vector3.Zero());
+  cam.fov = 0.8;
+
+  const N = 120;
+  const chemin = Array.from({ length: N + 1 }, (_, i) => new BABYLON.Vector3(Math.sin(i / N * 6.2832), Math.cos(i / N * 6.2832), 0));
+  let ring = BABYLON.MeshBuilder.CreateTube('ring', { path: chemin, radius: 0.012, tessellation: 8, updatable: true }, scene);
+  const rm = new BABYLON.StandardMaterial('rm', scene);
+  rm.emissiveColor = new BABYLON.Color3(1, 1, 1); rm.disableLighting = true; ring.material = rm;
+  scene.fogMode = BABYLON.Scene.FOGMODE_LINEAR;
+
+  // Halo lumineux autour de l'anneau et des points (lueur holographique)
+  const glow = new BABYLON.GlowLayer('glow', scene, { blurKernelSize: 40 });
+  glow.intensity = 0.8;
+
+  const ticks = [], mats = [], cols = [];
+  for (let j = 0; j < 31; j++) {
+    const t = BABYLON.MeshBuilder.CreateSphere('t' + j, { diameter: 0.16, segments: 12 }, scene);
+    const m = new BABYLON.StandardMaterial('tm' + j, scene);
+    m.disableLighting = true; t.material = m;
+    ticks.push(t); mats.push(m); cols.push('');
+  }
+  const hex = new Map();
+  const c3 = (s) => { if (!hex.has(s)) { let c; try { c = BABYLON.Color3.FromHexString(s); } catch (e) { c = new BABYLON.Color3(1, 1, 1); } hex.set(s, c); } return hex.get(s); };
+
+  const lis = { R: 0, x: 0, y: 0 };
+  let cle = '', VIT = 0;
+  const U2 = { time: 0, vit: 0 };
+  scene.onBeforeRenderObservable.add(() => {
+    const U = G.U;
+    const ppu = innerHeight / (2 * 14 * Math.tan(0.4));
+    const tR = G.R / ppu, tx = (G.cx - innerWidth / 2) / ppu, ty = -(G.cy - innerHeight / 2) / ppu;
+    lis.R += (tR - lis.R) * 0.2; lis.x += (tx - lis.x) * 0.2; lis.y += (ty - lis.y) * 0.2;
+    if (Math.abs(tR - lis.R) + Math.abs(tx - lis.x) + Math.abs(ty - lis.y) > 0.001) G.awake(60);
+    const Ru = lis.R, cx = lis.x, cy = lis.y, n = G.n || 12;
+    const t = G.t || 0, P = pov(), z0 = cam.position.z;
+    cam.fov = lerp(0.8, P.fov, t);
+    // Parallaxe : l'anneau (milieu) bouge 2× moins que les badges (devant)
+    const ox = TILT.x * 7 / ppu, oy = -TILT.y * 5 / ppu;
+    VIT += (Math.min(1, (G.vit || 0) * 90) - VIT) * 0.12;
+    if (VIT > 0.01) G.awake(60);                      // on laisse la dispersion retomber en douceur
+    U2.time = performance.now() / 1000; U2.vit = VIT;
+    const pos = (aw, v, ap = aw) => {
+      const c = P.point(ap);
+      return v.set(lerp(cx + Ru * Math.sin(aw), c.x, t), lerp(cy + Ru * Math.cos(aw), c.y, t), lerp(0, z0 + c.z, t));
+    };
+    // Le tube n'est reconstruit que si sa forme a changé
+    const k = [Ru, cx, cy, t, innerWidth, innerHeight].map((x) => x.toFixed(4)).join();
+    if (k !== cle) {
+      cle = k;
+      chemin.forEach((v, i) => pos(i / N * 6.2832, v));
+      ring = BABYLON.MeshBuilder.CreateTube('ring', { path: chemin, radius: lerp(0.007 * Ru, 0.02, t), instance: ring });
+    }
+    ring.position.set(ox, oy, 0);
+    rm.emissiveColor.set(U.ring[0], U.ring[1], U.ring[2]);
+    const base = c3('#' + U.tick.map((v) => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join(''));
+    ticks.forEach((tk, j) => {
+      tk.setEnabled(j < n);
+      if (j >= n) return;
+      const aw = (j - G.p) * 2 * Math.PI / n;
+      pos(aw, tk.position, G.ang && G.ang.length === n && G.ang[j] != null ? G.ang[j] : aw);
+      tk.position.x += ox; tk.position.y += oy;
+      tk.scaling.setAll(lerp(n > 12 ? 0.8 : 1, 0.8, t));
+      const c = G.tcol[j] || '';
+      if (c !== cols[j] || !c) { mats[j].emissiveColor = c ? c3(c.startsWith('#') ? c : '#ffffff') : base; cols[j] = c; }
+    });
+    scene.fogColor.set(U.bgB[0], U.bgB[1], U.bgB[2]);
+    scene.fogStart = lerp(200, P.zFace * 0.9, t);
+    scene.fogEnd = lerp(400, P.zFace * 2.4, t);
+  });
+
+  BABYLON.Effect.ShadersStore.glassFragmentShader = FRAG;
+  const pp = new BABYLON.PostProcess('glass', 'glass', ['res', 'sc', 'rects', 'radii', 'count', 'bgA', 'bgB', 'tint', 'teinte', 'prism', 'time', 'vit', 'tilt'], null, 1, cam, BABYLON.Texture.BILINEAR_SAMPLINGMODE, engine);
+  pp.samples = 4;
+  const rects = new Array(MAX * 4).fill(0), radii = new Array(MAX).fill(0);
+  pp.onApply = (e) => {
+    if (!REGtri) REGtri = [...REG].sort((a, b) => a.z - b.z);
+    let n = 0;
+    const H = innerHeight;
+    for (const it of REGtri) {
+      const el = it.el;
+      if (n >= MAX || !el || !el.isConnected || el.style.display === 'none') continue;
+      let x, y, w, hh;
+      // Badges et centre : rectangle connu + décalage de parallaxe du calque (même valeur que le DOM)
+      if (el._g) { [x, y, w, hh] = el._g; x += G.ox; y += G.oy; }
+      else { const b = el.getBoundingClientRect(); x = b.left; y = b.top; w = b.width; hh = b.height; }
+      if (w < 1 || y + hh < -40 || y > H + 40) continue;
+      rects[n * 4] = x; rects[n * 4 + 1] = y; rects[n * 4 + 2] = w; rects[n * 4 + 3] = hh;
+      radii[n] = it.r; n++;
+    }
+    const W = engine.getRenderWidth(), Hr = engine.getRenderHeight(), U = G.U;
+    e.setFloat2('res', W, Hr);
+    e.setFloat('sc', W / (canvas.clientWidth || 1));
+    e.setArray4('rects', rects);
+    e.setArray('radii', radii);
+    e.setFloat('count', n);
+    e.setFloat3('bgA', U.bgA[0], U.bgA[1], U.bgA[2]);
+    e.setFloat3('bgB', U.bgB[0], U.bgB[1], U.bgB[2]);
+    e.setFloat3('tint', U.tint[0], U.tint[1], U.tint[2]);
+    e.setFloat3('teinte', Math.min(1, U.tick[0]), Math.min(1, U.tick[1]), Math.min(1, U.tick[2]));
+    e.setFloat('prism', U.prism);
+    e.setFloat('time', U2.time);
+    e.setFloat('vit', U2.vit);
+    e.setFloat2('tilt', TILT.x, TILT.y);
+  };
+
+  // Rendu à la demande + résolution adaptative.
+  // Anti-clignotement : changer la résolution efface le canevas, donc on redessine
+  // tout de suite dans la même image au lieu d'attendre la suivante.
+  let lent = 0, vite = 0, dernier = 0;
+  engine.runRenderLoop(() => {
+    const now = performance.now();
+    if (now > G.until) { dernier = 0; return; }
+    scene.render();
+    if (dernier) {
+      const dt = now - dernier;
+      if (dt > 26) lent++; else if (dt < 18) vite++;
+      if (lent > 40 && echelle > 1.5) {
+        echelle = Math.max(1.5, echelle - 0.5);
+        engine.setHardwareScalingLevel(1 / echelle);
+        scene.render();
+        lent = vite = 0;
+      }
+      if (vite > 400) lent = vite = 0;
+    }
+    dernier = now;
+  });
+  // Redimensionnement : même chose (le canevas est vidé par le navigateur)
+  addEventListener('resize', () => { engine.resize(); scene.render(); G.awake(500); });
+  G.awake(1500);
+  // Fondu d'apparition une fois la première image dessinée
+  scene.onAfterRenderObservable.addOnce(() => requestAnimationFrame(() => document.body.classList.add('pret')));
+}
+
+/* ============================================================
+   15. DÉMARRAGE : React d'abord (utilisable tout de suite), puis la 3D en arrière-plan
+   ============================================================ */
+['pointerdown', 'pointermove', 'wheel', 'keydown'].forEach((ev) => addEventListener(ev, () => { G.awake(700); G.actif = performance.now(); }, { passive: true }));
+ReactDOM.createRoot(document.getElementById('app')).render(h(App));
+donneesInit();
+tiltInit();
+const lib = document.createElement('script');
+lib.src = 'https://cdn.jsdelivr.net/npm/babylonjs@7.30.0/babylon.js';
+const fini = () => { const l = document.getElementById('load'); if (l) l.remove(); };
+lib.onload = () => {
+  try { initScene(); }
+  catch (err) { document.body.classList.add('no-gl', 'pret'); console.warn('Repli sans WebGL :', err); }
+  fini();
+};
+lib.onerror = () => { document.body.classList.add('no-gl', 'pret'); fini(); };
+document.body.appendChild(lib);
+}
+</script>
+</body>
+</html>

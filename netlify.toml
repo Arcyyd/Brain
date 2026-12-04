@@ -1,0 +1,6 @@
+# Configuration Netlify
+# - publish = "." : le site est le dossier racine (index.html), pas d'étape de construction
+# - functions : là où se trouvent les fonctions serveur (ici, l'analyse des phrases par Claude)
+[build]
+  publish = "."
+  functions = "netlify/functions"
