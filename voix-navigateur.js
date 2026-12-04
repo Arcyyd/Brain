@@ -35,57 +35,81 @@
     };
     const abonner = (type) => (f) => { abonnes[type].add(f); return () => abonnes[type].delete(f); };
 
+    let minuteur = null;       // filet de sécurité si le navigateur ne signale jamais la fin
+
+    // Termine proprement l'écoute d'UNE instance donnée.
+    // Les événements d'une ancienne instance sont ignorés : c'était la cause du bug
+    // « ça marche la 1re fois, plus la 2e » (l'ancienne écoute restait « en cours » et bloquait la suivante).
+    const terminer = (instance, pourquoi) => {
+      if (instance !== rec) return;              // vieille instance : on l'ignore
+      clearTimeout(minuteur);
+      rec = null;
+      prevenir('partiel', { text: '' });
+      changerEtat('idle', pourquoi || raison || 'stopped');
+      if (finStop) { finStop(); finStop = null; }
+    };
+
     return {
       // Démarre l'écoute. Doit être appelé directement dans un clic (le navigateur l'exige).
       start() {
         return new Promise((ok, refus) => {
-          if (rec) { ok(); return; }                 // déjà en train d'écouter
-          rec = new SR();
-          rec.lang = 'fr-FR';                        // on parle français
-          rec.continuous = true;                     // continue d'écouter entre les phrases
-          rec.interimResults = true;                 // donne aussi les mots « provisoires »
-          raison = null;
+          // Une écoute précédente traîne encore (fin jamais signalée, fréquent sur iPhone) :
+          // on la coupe de force et on repart sur une instance neuve
+          if (rec) { const vieux = rec; terminer(vieux, 'stopped'); try { vieux.abort(); } catch (e) {} }
 
-          rec.onstart = () => { changerEtat('listening'); ok(); };
+          const ici = new SR();                      // toujours une instance NEUVE à chaque écoute
+          rec = ici;
+          ici.lang = 'fr-FR';                        // on parle français
+          ici.continuous = true;                     // continue d'écouter entre les phrases
+          ici.interimResults = true;                 // donne aussi les mots « provisoires »
+          raison = null;
+          const vus = new Set();                     // numéros des phrases déjà envoyées (évite les doublons sur iPhone)
+
+          ici.onstart = () => { if (ici === rec) { changerEtat('listening'); ok(); } };
 
           // Les mots arrivent : les « finaux » ne bougeront plus, les autres sont une devinette en cours
-          rec.onresult = (e) => {
+          ici.onresult = (e) => {
+            if (ici !== rec) return;
             let provisoire = '';
             for (let i = e.resultIndex; i < e.results.length; i++) {
               const r = e.results[i];
-              if (r.isFinal) prevenir('final', { text: ' ' + r[0].transcript.trim() });
+              if (r.isFinal) { if (!vus.has(i)) { vus.add(i); prevenir('final', { text: ' ' + r[0].transcript.trim() }); } }
               else provisoire += r[0].transcript;
             }
             prevenir('partiel', { text: provisoire });
           };
 
           // Erreurs : micro refusé, rien entendu, coupure réseau…
-          rec.onerror = (e) => {
+          ici.onerror = (e) => {
+            if (ici !== rec) return;
             if (e.error === 'not-allowed' || e.error === 'service-not-allowed') raison = 'not_granted';
             else if (e.error === 'no-speech' || e.error === 'aborted') raison = raison || 'stopped';
             else raison = 'upstream_error';
             if (etat === 'starting') refus({ code: raison === 'not_granted' ? 'not_granted' : 'upstream_error', message: e.error });
+            // Certains navigateurs n'envoient pas « onend » après une erreur : on termine nous-mêmes
+            setTimeout(() => terminer(ici), 300);
           };
 
           // Fin de l'écoute (bouton Arrêter, ou silence prolongé sur mobile)
-          rec.onend = () => {
-            rec = null;
-            prevenir('partiel', { text: '' });
-            changerEtat('idle', raison || 'stopped');
-            if (finStop) { finStop(); finStop = null; }
-          };
+          ici.onend = () => terminer(ici);
 
           changerEtat('starting');
-          try { rec.start(); }
-          catch (err) { rec = null; changerEtat('idle', 'upstream_error'); refus({ code: 'upstream_error', message: String(err) }); }
+          try { ici.start(); }
+          catch (err) { terminer(ici, 'upstream_error'); refus({ code: 'upstream_error', message: String(err) }); }
         });
       },
 
       // Arrête l'écoute ; la promesse se termine quand les derniers mots sont arrivés
       stop() {
         if (!rec) return Promise.resolve();
+        const ici = rec;
         changerEtat('finishing');
-        return new Promise((ok) => { finStop = ok; rec.stop(); });
+        return new Promise((ok) => {
+          finStop = ok;
+          try { ici.stop(); } catch (e) {}
+          // Filet de sécurité : si le navigateur ne confirme pas la fin en 2 s, on la force
+          minuteur = setTimeout(() => { try { ici.abort(); } catch (e) {} terminer(ici, 'stopped'); }, 2000);
+        });
       },
 
       active() { return etat !== 'idle'; },

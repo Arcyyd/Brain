@@ -3,6 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Ajoutée à l'écran d'accueil de l'iPhone, la page s'ouvre comme une appli (plein écran, nom « Brain ») -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Brain">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1020">
 <title>Brain — Roue vocale</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -159,7 +165,7 @@ body.pret #scene{opacity:1}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
 <!-- Voix hors Claude : dictée du navigateur + analyse des phrases par notre fonction Netlify -->
-<script src="voix-navigateur.js"></script>
+<script src="voix-navigateur.js?v=2"></script>
 <script>
 {
 /* ============================================================
@@ -1640,6 +1646,27 @@ function initScene() {
 ReactDOM.createRoot(document.getElementById('app')).render(h(App));
 donneesInit();
 tiltInit();
+
+/* ============================================================
+   16. MISE À JOUR AUTOMATIQUE (comme Puru)
+   Le téléphone garde souvent l'ancienne version en mémoire.
+   À chaque ouverture, on lit la version en ligne (sans mémoire) et,
+   si elle est plus récente, la page se recharge toute seule.
+   → À chaque modification du fichier, il suffit d'augmenter le numéro ci-dessous.
+   ============================================================ */
+const VERSION = "2";
+function verifierMiseAJour() {
+  if (window.claude) return;                                    // pas dans un artefact Claude
+  fetch(location.pathname + '?verif=' + Date.now(), { cache: 'no-store' })
+    .then((r) => (r.ok ? r.text() : ''))
+    .then((texte) => {
+      const trouve = texte.match(/const VERSION = "([^"]+)"/);
+      if (trouve && trouve[1] !== VERSION) location.replace(location.pathname + '?v=' + trouve[1]);
+    })
+    .catch(() => {});                                           // pas de réseau : on garde la version actuelle
+}
+verifierMiseAJour();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierMiseAJour(); });
 const lib = document.createElement('script');
 lib.src = 'https://cdn.jsdelivr.net/npm/babylonjs@7.30.0/babylon.js';
 const fini = () => { const l = document.getElementById('load'); if (l) l.remove(); };
